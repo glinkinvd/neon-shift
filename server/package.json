@@ -1,0 +1,12 @@
+{
+  "name": "neon-shift-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Authoritative WebSocket rooms for Neon Shift",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test server.test.js layout.test.js"
+  },
+  "engines": { "node": ">=22" }
+}
