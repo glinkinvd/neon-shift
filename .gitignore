@@ -1,6 +1,6 @@
 .tools/
 .godot/
-node_modules/
 .env
 .env.*
 *.log
+export_credentials.cfg
