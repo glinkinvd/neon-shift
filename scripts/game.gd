@@ -1,0 +1,288 @@
+extends Node
+
+## Game session: owns the simulation, the pixelated 3D viewport, camera,
+## input, sound and UI overlays. Simulation units are pixels; world units
+## are pixels / PPU (x -> x, y -> z, rotation.y = -angle, meshes face +X).
+
+signal exit_to_menu
+
+const Sim := preload("res://scripts/sim/match.gd")
+const Weapons := preload("res://scripts/weapons.gd")
+const LevelData := preload("res://data/test_level.gd")
+const WorldBuilder := preload("res://scripts/render/world3d.gd")
+const Actors := preload("res://scripts/render/actors.gd")
+const Effects := preload("res://scripts/render/effects.gd")
+const Hud := preload("res://scripts/ui/hud.gd")
+const Overlays := preload("res://scripts/ui/overlays.gd")
+const Sound := preload("res://scripts/sound.gd")
+
+const PPU := 16.0
+const RENDER_SHRINK := 3
+const CAMERA_HEIGHT := 34.0
+const CAMERA_FOLLOW := 14.0
+const SHAKE_DECAY := 30.0
+
+enum Mode { READY, PLAY, PAUSE, DEAD, DONE }
+
+var sim: RefCounted
+var level: Dictionary
+var world: Node3D
+var actors: Node3D
+var effects: Node3D
+var camera: Camera3D
+var hud: CanvasLayer
+var overlays: CanvasLayer
+var sound: Node
+
+var _viewport: SubViewport
+var _container: SubViewportContainer
+var _freeze := 0.0
+var _shake := 0.0
+var _notice := ""
+var _notice_left := 0.0
+var _was_playing := false
+
+
+func _ready() -> void:
+	level = LevelData.LEVEL
+	sim = Sim.new(level)
+	_build_viewport()
+	world = WorldBuilder.new()
+	_viewport.add_child(world)
+	world.build(level)
+	actors = Actors.new()
+	_viewport.add_child(actors)
+	actors.setup(sim, world)
+	effects = Effects.new()
+	_viewport.add_child(effects)
+	effects.setup(sim, world)
+	hud = Hud.new()
+	add_child(hud)
+	overlays = Overlays.new()
+	add_child(overlays)
+	overlays.resume_requested.connect(_on_resume)
+	overlays.restart_requested.connect(_on_restart)
+	overlays.menu_requested.connect(func() -> void: exit_to_menu.emit())
+	overlays.settings_changed.connect(_on_settings)
+	sound = Sound.new()
+	add_child(sound)
+	sound.toggle(true)
+	sound.in_game = true
+	_apply_fullscreen(_read_fullscreen())
+	sim.submit_action(Sim.Action.START)
+
+
+func _build_viewport() -> void:
+	_container = SubViewportContainer.new()
+	_container.stretch = true
+	_container.stretch_shrink = RENDER_SHRINK
+	_container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_container)
+	_viewport = SubViewport.new()
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.handle_input_locally = false
+	_viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	_container.add_child(_viewport)
+	camera = Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = CAMERA_HEIGHT
+	camera.rotation_degrees = Vector3(-90, 0, 0)
+	camera.current = true
+	_viewport.add_child(camera)
+	_snap_camera()
+
+
+func _physics_process(delta: float) -> void:
+	_handle_actions()
+	_push_input()
+	_notice_left = maxf(0.0, _notice_left - delta)
+	if freeze_world():
+		_freeze = maxf(0.0, _freeze - delta)
+	else:
+		var playing_before: bool = sim.mode == Mode.PLAY
+		sim.advance(delta)
+		_consume_events()
+		if sim.hit_stop > 0.0:
+			_freeze = sim.hit_stop
+			sim.hit_stop = 0.0
+		_was_playing = playing_before
+	_follow_camera(delta)
+	actors.sync(sim, delta, freeze_world())
+	effects.sync(sim, delta, freeze_world())
+	hud.update_state(_hud_state())
+	overlays.sync_state(_overlay_state())
+
+
+func freeze_world() -> bool:
+	return _freeze > 0.0
+
+
+func _handle_actions() -> void:
+	if Input.is_action_just_pressed("fullscreen"):
+		_apply_fullscreen(not _read_fullscreen())
+	if Input.is_action_just_pressed("pause"):
+		_toggle_pause()
+		return
+	if sim.mode != Mode.PLAY:
+		return
+	if Input.is_action_just_pressed("dash"):
+		sim.submit_action(Sim.Action.DASH, _aim_angle())
+	if Input.is_action_just_pressed("strike"):
+		sim.submit_action(Sim.Action.STRIKE, _aim_angle())
+	if Input.is_action_just_pressed("reload"):
+		sim.submit_action(Sim.Action.RELOAD, _aim_angle())
+	for index in 3:
+		if Input.is_action_just_pressed("weapon_%d" % (index + 1)):
+			sim.submit_action(Sim.Action.EQUIP_0 + index, _aim_angle())
+
+
+func _push_input() -> void:
+	if sim.mode != Mode.PLAY:
+		sim.set_local_input(Vector2.ZERO, _aim_angle(), false)
+		return
+	var direction := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	sim.set_local_input(direction, _aim_angle(), Input.is_action_pressed("fire"))
+
+
+func _aim_angle() -> float:
+	var view_size := Vector2(_viewport.size)
+	var local := _container.get_local_mouse_position() / float(RENDER_SHRINK)
+	var pixels_per_view := camera.size * PPU / view_size.y
+	var center := _camera_center_px()
+	var world := center + (local - view_size * 0.5) * pixels_per_view
+	var target: Vector2 = sim.player.position
+	return (world - target).angle() if world != target else sim.player.angle
+
+
+func _camera_center_px() -> Vector2:
+	return Vector2(camera.position.x, camera.position.z) * PPU
+
+
+func _follow_camera(delta: float) -> void:
+	var view_size := Vector2(_viewport.size)
+	var half := Vector2(camera.size * view_size.x / view_size.y, camera.size) * 0.5 * PPU
+	var bounds: Vector2 = Vector2(level.size[0], level.size[1])
+	var target: Vector2 = sim.player.position
+	var lo := half - Vector2.ZERO
+	var hi := bounds - half
+	target.x = clampf(target.x, minf(lo.x, hi.x), maxf(lo.x, hi.x))
+	target.y = clampf(target.y, minf(lo.y, hi.y), maxf(lo.y, hi.y))
+	var current := _camera_center_px()
+	var weight := 1.0 - exp(-delta * CAMERA_FOLLOW)
+	var next := current.lerp(target, weight)
+	_shake = maxf(0.0, _shake - SHAKE_DECAY * delta * _shake - 0.001)
+	var jitter := Vector2.ZERO
+	if _shake > 0.05:
+		jitter = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
+	var position := (next + jitter) / PPU
+	camera.position = Vector3(position.x, 20.0, position.y)
+
+
+func _snap_camera() -> void:
+	if sim == null:
+		return
+	var view_size := Vector2(_viewport.size)
+	var half := Vector2(camera.size * view_size.x / view_size.y, camera.size) * 0.5 * PPU
+	var bounds: Vector2 = Vector2(level.size[0], level.size[1])
+	var target: Vector2 = sim.player.position
+	target.x = clampf(target.x, minf(half.x, bounds.x - half.x), maxf(half.x, bounds.x - half.x))
+	target.y = clampf(target.y, minf(half.y, bounds.y - half.y), maxf(half.y, bounds.y - half.y))
+	camera.position = Vector3(target.x / PPU, 20.0, target.y / PPU)
+
+
+func _consume_events() -> void:
+	for event in sim.drain_events():
+		match event.type:
+			"fire":
+				_shake = minf(12.0, _shake + Weapons.SPECS[event.weapon]["shake"])
+			"guard_down":
+				_shake = minf(12.0, _shake + 3.0)
+			"notice":
+				_notice = event.message
+				_notice_left = 2.4
+		effects.handle_event(event)
+		if event.has("sound"):
+			sound.effect(event.sound)
+
+
+func add_shake(amount: float) -> void:
+	_shake = minf(12.0, _shake + amount)
+
+
+func _toggle_pause() -> void:
+	if sim.mode == Mode.PLAY:
+		sim.submit_action(Sim.Action.PAUSE)
+		overlays.show_pause()
+	elif sim.mode == Mode.PAUSE and overlays.visible_panel == "pause":
+		overlays.hide_all()
+		sim.submit_action(Sim.Action.PAUSE)
+
+
+func _on_resume() -> void:
+	if sim.mode == Mode.PAUSE:
+		overlays.hide_all()
+		sim.submit_action(Sim.Action.PAUSE)
+
+
+func _on_restart() -> void:
+	overlays.hide_all()
+	sim.submit_action(Sim.Action.RESTART)
+	_freeze = 0.0
+	_notice = ""
+	_snap_camera()
+
+
+func _on_settings(volume: float, fullscreen: bool) -> void:
+	var bus := AudioServer.get_bus_index("Master")
+	AudioServer.set_bus_volume_db(bus, linear_to_db(clampf(volume, 0.0001, 1.0)))
+	AudioServer.set_bus_mute(bus, volume <= 0.001)
+	_apply_fullscreen(fullscreen)
+
+
+func _read_fullscreen() -> bool:
+	return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+
+
+func _apply_fullscreen(enabled: bool) -> void:
+	DisplayServer.window_set_mode(
+		DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and sim != null and sim.mode == Mode.PLAY:
+		sim.submit_action(Sim.Action.PAUSE)
+		overlays.show_pause()
+
+
+func _hud_state() -> Dictionary:
+	var spec: Dictionary = Weapons.SPECS[sim.player.weapon]
+	var stock: Dictionary = sim.player.inventory[sim.player.weapon]
+	var index: int = Weapons.IDS.find(sim.player.weapon)
+	return {
+		"mode": sim.mode,
+		"level_name": level.name,
+		"level_brief": level.brief,
+		"weapon_name": Weapons.NAMES[sim.player.weapon],
+		"weapon_index": index,
+		"capacity": spec.capacity,
+		"loaded": stock.loaded,
+		"reserve": stock.reserve,
+		"reloading": sim.player.reload_left > 0.0,
+		"reload_progress": 1.0 - sim.player.reload_left / spec.reload if sim.player.reload_left > 0.0 else 0.0,
+		"dash_ready": sim.player.dash_cd <= 0.0,
+		"score": sim.score,
+		"combo": sim.combo,
+		"remaining": sim.remaining,
+		"total": sim.total,
+		"exit_open": sim.remaining == 0,
+		"notice": _notice if _notice_left > 0.0 else "",
+	}
+
+
+func _overlay_state() -> Dictionary:
+	return {
+		"mode": sim.mode,
+		"score": sim.score,
+		"stage_name": level.name,
+	}

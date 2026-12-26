@@ -1,6 +1,2 @@
-.tools/
 .godot/
-.env
-.env.*
-*.log
-export_credentials.cfg
+*.tmp

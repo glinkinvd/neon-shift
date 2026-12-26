@@ -1,0 +1,532 @@
+extends Node3D
+
+## Effects: muzzle flashes, casings, particle bursts, decals, glass/wood
+## shards, floating score labels and pickup rings. Everything is driven by
+## hand-rolled pools of {node, age, life} entries advanced in sync().
+
+const PPU := 16.0
+const Weapons := preload("res://scripts/weapons.gd")
+
+const GRAVITY := 12.0
+const FLOOR_Y := 0.05
+const FLASH_LIFE := 0.07
+const CASING_LIFE := 1.2
+const DECAL_LIFE := 8.0
+const SHARD_LIFE := 0.9
+const FLOAT_LIFE := 0.8
+const RING_LIFE := 0.45
+const BLOOD := Color("8c1f2f")
+const POOL_BLOOD := Color("5c1622")
+
+var sim: RefCounted
+var world: Node3D
+var _mats: Dictionary = {}
+var _flashes: Array = []
+var _quads: Array = []
+var _casings: Array = []
+var _sparks: Array = []
+var _decals: Array = []
+var _shards: Array = []
+var _floats: Array = []
+var _rings: Array = []
+var _exit_open := false
+
+
+func setup(sim_ref: RefCounted, world_ref: Node3D) -> void:
+	sim = sim_ref
+	world = world_ref
+	_exit_open = false
+	for i in 6:
+		_flashes.append(_make_flash())
+	for i in 6:
+		_quads.append({"node": _make_quad(), "age": FLASH_LIFE, "life": FLASH_LIFE})
+	for i in 24:
+		_casings.append({"node": _make_casing(), "age": CASING_LIFE, "life": CASING_LIFE, "vel": Vector3.ZERO})
+	for i in 6:
+		_sparks.append({"node": _make_sparks(), "age": 1.0, "life": 0.5})
+	for i in 64:
+		_decals.append({"node": _make_decal(), "age": DECAL_LIFE, "life": DECAL_LIFE})
+	for i in 16:
+		_shards.append({"node": _make_shard(), "age": SHARD_LIFE, "life": SHARD_LIFE, "vel": Vector3.ZERO, "spin": Vector3.ZERO})
+	for i in 12:
+		_floats.append({"node": _make_float(), "age": FLOAT_LIFE, "life": FLOAT_LIFE})
+	for i in 5:
+		_rings.append({"node": _make_ring(), "age": RING_LIFE, "life": RING_LIFE})
+
+
+func handle_event(event: Dictionary) -> void:
+	if sim == null:
+		return
+	match event.type:
+		"fire":
+			_on_fire(event)
+		"impact":
+			_on_impact(event)
+		"guard_down":
+			_on_guard_down(event)
+		"player_down":
+			_on_player_down(event)
+		"dash":
+			_on_dash(event)
+		"fixture_broken":
+			_on_fixture_broken(event)
+		"pickup":
+			_on_pickup(event)
+		"float":
+			_on_float(event)
+
+
+func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
+	sim = sim_ref
+	if sim == null:
+		return
+	if not frozen:
+		_update_flashes(delta)
+		_update_quads(delta)
+		_update_casings(delta)
+		_update_sparks()
+		_update_decals(delta)
+		_update_shards(delta)
+		_update_floats(delta)
+		_update_rings(delta)
+	if sim.remaining == 0 and world != null:
+		world.set_exit_open(true)
+
+
+func _mat(color: Color) -> StandardMaterial3D:
+	if world != null and world.has_method("mat"):
+		return world.mat(color)
+	var key := color.to_html(false)
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = color
+		m.roughness = 1.0
+		m.metallic = 0.0
+		_mats[key] = m
+	return _mats[key]
+
+
+func _mat_alpha(color: Color, alpha: float) -> StandardMaterial3D:
+	var key := "%s_a%d" % [color.to_html(false), roundi(alpha * 100.0)]
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(color.r, color.g, color.b, alpha)
+		m.roughness = 1.0
+		m.metallic = 0.0
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_mats[key] = m
+	return _mats[key]
+
+
+func _mat_emis(color: Color, energy: float) -> StandardMaterial3D:
+	var key := "%s_e%d" % [color.to_html(false), roundi(energy * 10.0)]
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = color
+		m.roughness = 1.0
+		m.metallic = 0.0
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = energy
+		_mats[key] = m
+	return _mats[key]
+
+
+func _forward(angle: float) -> Vector3:
+	return Vector3(cos(angle), 0.0, sin(angle))
+
+
+func _world_pos(px: Vector2, y := 0.0) -> Vector3:
+	return Vector3(px.x / PPU, y, px.y / PPU)
+
+
+func _shake(amount: float) -> void:
+	var parent := get_parent()
+	if parent != null and parent.has_method("add_shake"):
+		parent.add_shake(amount)
+
+
+func _make_flash() -> Dictionary:
+	var light := OmniLight3D.new()
+	light.shadow_enabled = false
+	light.omni_range = 4.0
+	light.light_energy = 0.0
+	add_child(light)
+	return {"node": light, "age": FLASH_LIFE, "life": FLASH_LIFE}
+
+
+func _make_quad() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = BoxMesh.new()
+	node.material_override = StandardMaterial3D.new()
+	add_child(node)
+	node.visible = false
+	return node
+
+
+func _make_casing() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.12, 0.02, 0.06)
+	node.mesh = mesh
+	node.material_override = _mat(Color("c9a44a"))
+	add_child(node)
+	node.visible = false
+	return node
+
+
+func _make_sparks() -> CPUParticles3D:
+	var node := CPUParticles3D.new()
+	node.one_shot = true
+	node.explosiveness = 1.0
+	node.amount = 10
+	node.lifetime = 0.4
+	node.mesh = BoxMesh.new()
+	(node.mesh as BoxMesh).size = Vector3(0.06, 0.06, 0.06)
+	node.direction = Vector3(0.0, 1.0, 0.0)
+	node.spread = 70.0
+	node.initial_velocity_min = 1.5
+	node.initial_velocity_max = 3.5
+	node.gravity = Vector3(0.0, -10.0, 0.0)
+	node.emitting = false
+	add_child(node)
+	return node
+
+
+func _make_decal() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.35
+	mesh.bottom_radius = 0.35
+	mesh.height = 0.012
+	mesh.radial_segments = 8
+	node.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(0.08, 0.08, 0.1, 0.7)
+	material.roughness = 1.0
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	node.mesh.material = material
+	add_child(node)
+	node.visible = false
+	return node
+
+
+func _make_shard() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = BoxMesh.new()
+	node.material_override = StandardMaterial3D.new()
+	add_child(node)
+	node.visible = false
+	return node
+
+
+func _make_float() -> Label3D:
+	var node := Label3D.new()
+	node.font_size = 48
+	node.pixel_size = 0.01
+	node.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	node.modulate = Color("b8ff5c")
+	node.outline_size = 8
+	node.no_depth_test = true
+	add_child(node)
+	node.visible = false
+	return node
+
+
+func _make_ring() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.8
+	mesh.bottom_radius = 0.8
+	mesh.height = 0.04
+	mesh.radial_segments = 10
+	mesh.material = StandardMaterial3D.new()
+	node.mesh = mesh
+	var material: StandardMaterial3D = mesh.material
+	material.albedo_color = Color("b8ff5c")
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.emission_enabled = true
+	material.emission = Color("b8ff5c")
+	material.emission_energy_multiplier = 2.0
+	add_child(node)
+	node.visible = false
+	return node
+
+
+func _on_fire(event: Dictionary) -> void:
+	var spec: Dictionary = Weapons.SPECS[event.weapon]
+	var color: Color = spec.color
+	var angle: float = event.angle
+	var dir := _forward(angle)
+	var muzzle := _world_pos(Vector2(event.x, event.y), 0.95) + dir * (float(spec.muzzle) / PPU)
+	var flash: Dictionary = _grab(_flashes)
+	flash.age = 0.0
+	var light: OmniLight3D = flash.node
+	light.light_color = color
+	light.position = muzzle
+	flash.energy = 2.5
+	light.light_energy = 2.5
+	var quad: Dictionary = _grab(_quads)
+	quad.age = 0.0
+	var node: MeshInstance3D = quad.node
+	var size: float = spec.flash / PPU
+	(node.mesh as BoxMesh).size = Vector3(size, size, 0.06)
+	var material: StandardMaterial3D = node.material_override
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.emission_enabled = true
+	material.emission = color
+	material.albedo_color = Color(color.r, color.g, color.b, 0.85)
+	material.emission_energy_multiplier = 3.0
+	node.material_override = material
+	node.position = muzzle + dir * (size * 0.3)
+	node.rotation.y = -angle
+	node.visible = true
+	var casing: Dictionary = _grab(_casings)
+	casing.age = 0.0
+	var perp := Vector3(sin(angle), 0.0, -cos(angle))
+	var side := 1.0 if randf() > 0.5 else -1.0
+	casing.vel = perp * 3.0 * side + Vector3(0.0, 2.0, 0.0)
+	var casing_node: MeshInstance3D = casing.node
+	casing_node.position = muzzle - dir * 0.15
+	casing_node.rotation = Vector3(randf() * PI, randf() * PI, randf() * PI)
+	casing_node.visible = true
+
+
+func _on_impact(event: Dictionary) -> void:
+	var pos := _world_pos(Vector2(event.x, event.y), 0.9)
+	var burst: Dictionary = _grab(_sparks)
+	burst.age = 0.0
+	var node: CPUParticles3D = burst.node
+	if event.get("flesh", false):
+		node.color = BLOOD
+	else:
+		node.color = Color(0.62, 0.64, 0.7)
+	node.position = pos
+	node.restart()
+	node.emitting = true
+	var decal: Dictionary = _grab(_decals)
+	decal.age = 0.0
+	decal.life = DECAL_LIFE
+	var mesh: CylinderMesh = decal.node.mesh
+	mesh.top_radius = 0.55 if event.get("heavy", false) else 0.35
+	mesh.bottom_radius = mesh.top_radius
+	var material: StandardMaterial3D = decal.node.mesh.material
+	material.albedo_color = Color(0.08, 0.08, 0.1, 0.7)
+	decal.alpha = 0.7
+	decal.node.position = _world_pos(Vector2(event.x, event.y), 0.02)
+	decal.node.visible = true
+
+
+func _on_guard_down(event: Dictionary) -> void:
+	var decal: Dictionary = _grab(_decals)
+	decal.age = 0.0
+	decal.life = DECAL_LIFE
+	var mesh: CylinderMesh = decal.node.mesh
+	mesh.top_radius = 0.9
+	mesh.bottom_radius = 0.9
+	var material: StandardMaterial3D = decal.node.mesh.material
+	material.albedo_color = Color(POOL_BLOOD.r, POOL_BLOOD.g, POOL_BLOOD.b, 0.8)
+	decal.alpha = 0.8
+	decal.node.position = _world_pos(Vector2(event.x, event.y), 0.02)
+	decal.node.visible = true
+	_shake(2.5)
+
+
+func _on_player_down(event: Dictionary) -> void:
+	var pos := _world_pos(Vector2(event.x, event.y), 0.9)
+	for i in 2:
+		var burst: Dictionary = _grab(_sparks)
+		burst.age = 0.0
+		var node: CPUParticles3D = burst.node
+		node.color = BLOOD
+		node.position = pos + Vector3(randf_range(-0.2, 0.2), randf_range(0.0, 0.3), randf_range(-0.2, 0.2))
+		node.restart()
+		node.emitting = true
+	_shake(6.0)
+
+
+func _on_dash(event: Dictionary) -> void:
+	var angle: float = event.angle
+	var dir := _forward(angle)
+	var base := _world_pos(Vector2(event.x, event.y), 0.35)
+	for offset in [0.0, -0.4, -0.8]:
+		var burst: Dictionary = _grab(_sparks)
+		burst.age = 0.0
+		var node: CPUParticles3D = burst.node
+		node.color = Color(0.55, 0.57, 0.62, 0.8)
+		node.position = base + dir * offset
+		node.restart()
+		node.emitting = true
+
+
+func _on_fixture_broken(event: Dictionary) -> void:
+	if world != null:
+		world.remove_fixture(event.x, event.y, event.w, event.h)
+	var glass: bool = event.get("kind", "door") == "glass"
+	var base := _world_pos(Vector2(event.x + event.w * 0.5, event.y + event.h * 0.5), 1.1)
+	for i in 12:
+		var shard: Dictionary = _grab(_shards)
+		shard.age = 0.0
+		var node: MeshInstance3D = shard.node
+		var mesh: BoxMesh = node.mesh
+		mesh.size = Vector3(0.1, 0.1, 0.03) if glass else Vector3(0.14, 0.05, 0.09)
+		var material: StandardMaterial3D = node.material_override
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color(0.55, 0.78, 0.95, 0.8) if glass else Color("6b4a33")
+		node.material_override = material
+		node.position = base + Vector3(randf_range(-0.4, 0.4), randf_range(-0.6, 0.6), randf_range(-0.4, 0.4))
+		node.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+		node.visible = true
+		shard.vel = Vector3(randf_range(-3.0, 3.0), randf_range(2.0, 5.0), randf_range(-3.0, 3.0))
+		shard.spin = Vector3(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0), randf_range(-6.0, 6.0))
+		shard.alpha = 0.8 if glass else 1.0
+
+
+func _on_pickup(event: Dictionary) -> void:
+	var ring: Dictionary = _grab(_rings)
+	ring.age = 0.0
+	var node: MeshInstance3D = ring.node
+	node.position = _world_pos(Vector2(event.x, event.y), 0.1)
+	node.scale = Vector3(0.4, 1.0, 0.4)
+	node.visible = true
+
+
+func _on_float(event: Dictionary) -> void:
+	var float_item: Dictionary = _grab(_floats)
+	float_item.age = 0.0
+	var node: Label3D = float_item.node
+	node.text = str(event.text)
+	node.position = _world_pos(Vector2(event.x, event.y), 1.5)
+	float_item.base_y = node.position.y
+	node.modulate = Color("b8ff5c")
+	node.visible = true
+
+
+func _grab(pool: Array) -> Dictionary:
+	var oldest: Dictionary = pool[0]
+	for item in pool:
+		if item.age >= item.life:
+			return item
+		if item.age > oldest.age:
+			oldest = item
+	return oldest
+
+
+func _update_flashes(delta: float) -> void:
+	for flash in _flashes:
+		if flash.age >= flash.life:
+			flash.node.light_energy = 0.0
+			continue
+		flash.age += delta
+		var t: float = flash.age / flash.life
+		flash.node.light_energy = flash.get("energy", 2.5) * (1.0 - t)
+
+
+func _update_quads(delta: float) -> void:
+	for quad in _quads:
+		if quad.age >= quad.life:
+			quad.node.visible = false
+			continue
+		quad.age += delta
+		var t: float = quad.age / quad.life
+		var material: StandardMaterial3D = quad.node.material_override
+		material.albedo_color.a = 0.85 * (1.0 - t)
+		material.emission_energy_multiplier = 3.0 * (1.0 - t)
+
+
+func _update_casings(delta: float) -> void:
+	for casing in _casings:
+		if casing.age >= casing.life:
+			casing.node.visible = false
+			continue
+		casing.age += delta
+		var node: MeshInstance3D = casing.node
+		var vel: Vector3 = casing.vel
+		vel.y -= GRAVITY * delta
+		casing.vel = vel
+		node.position += vel * delta
+		node.rotation.x += 9.0 * delta
+		node.rotation.z += 7.0 * delta
+		if node.position.y < FLOOR_Y and vel.y < 0.0:
+			node.position.y = FLOOR_Y
+			vel.y = -vel.y * 0.4
+			vel.x *= 0.7
+			vel.z *= 0.7
+			casing.vel = vel
+
+
+func _update_sparks() -> void:
+	for burst in _sparks:
+		if burst.age >= burst.life:
+			burst.node.emitting = false
+			burst.node.visible = false
+			continue
+		burst.age += get_process_delta_time()
+		burst.node.visible = true
+
+
+func _update_decals(delta: float) -> void:
+	for decal in _decals:
+		if decal.age >= decal.life:
+			decal.node.visible = false
+			continue
+		decal.age += delta
+		var t: float = decal.age / decal.life
+		var material: StandardMaterial3D = decal.node.mesh.material
+		material.albedo_color.a = decal.get("alpha", 0.7) * (1.0 - t)
+
+
+func _update_shards(delta: float) -> void:
+	for shard in _shards:
+		if shard.age >= shard.life:
+			shard.node.visible = false
+			continue
+		shard.age += delta
+		var t: float = shard.age / shard.life
+		var node: MeshInstance3D = shard.node
+		var vel: Vector3 = shard.vel
+		vel.y -= GRAVITY * delta
+		shard.vel = vel
+		node.position += vel * delta
+		node.rotation += shard.spin * delta
+		if node.position.y < FLOOR_Y and vel.y < 0.0:
+			node.position.y = FLOOR_Y
+			vel.y = -vel.y * 0.4
+			vel.x *= 0.6
+			vel.z *= 0.6
+			shard.vel = vel
+		var material: StandardMaterial3D = node.material_override
+		material.albedo_color.a = shard.get("alpha", 1.0) * (1.0 - t)
+
+
+func _update_floats(delta: float) -> void:
+	for float_item in _floats:
+		if float_item.age >= float_item.life:
+			float_item.node.visible = false
+			continue
+		float_item.age += delta
+		var t: float = float_item.age / float_item.life
+		var node: Label3D = float_item.node
+		node.position.y = float_item.get("base_y", 1.5) + t * 0.8
+		node.modulate.a = 1.0 - t
+
+
+func _update_rings(delta: float) -> void:
+	for ring in _rings:
+		if ring.age >= ring.life:
+			ring.node.visible = false
+			continue
+		ring.age += delta
+		var t: float = ring.age / ring.life
+		var s := 0.4 + t * 1.0
+		ring.node.scale = Vector3(s, 1.0, s)
+		var material: StandardMaterial3D = ring.node.mesh.material
+		material.emission_energy_multiplier = 2.0 * (1.0 - t)
+
+
+

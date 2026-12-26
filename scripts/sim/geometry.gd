@@ -1,0 +1,258 @@
+extends RefCounted
+
+# Simulation geometry for one level: obstacles, breakable fixtures, vision,
+# sound attenuation and flow-field navigation. Ported from the browser
+# version (world-geometry.js); units are simulation pixels.
+
+const RADIUS := 10.0
+const CELL := 14.0
+const FLOW_CACHE := 512
+const WALL_TRANSMISSION := 0.86
+const SOFT_TRANSMISSION := 0.74
+
+var size := Vector2.ZERO
+var cols := 0
+var rows := 0
+var cells := 0
+var obstacles: Array[Rect2] = []
+var opaque: Array[bool] = []
+var powers: Array[float] = []
+var fixtures: Array[Dictionary] = []
+var open_cells := PackedByteArray()
+var links: Array[PackedInt32Array] = []
+var _walls: Array[Rect2] = []
+var _props: Array[Rect2] = []
+var _flows := {}
+var _visited := PackedInt32Array()
+var _generation := 0
+
+
+func _init(level: Dictionary) -> void:
+	size = Vector2(level.size[0], level.size[1])
+	cols = ceili(size.x / CELL)
+	rows = ceili(size.y / CELL)
+	cells = cols * rows
+	for box in level.walls:
+		_walls.append(rectangle(box))
+	for box in level.doors:
+		fixtures.append({"rect": rectangle(box), "kind": "door", "health": 2, "broken": false})
+	for box in level.glass:
+		fixtures.append({"rect": rectangle(box), "kind": "glass", "health": 1, "broken": false})
+	for prop in level.props:
+		_props.append(rectangle(prop, 1))
+	_rebuild()
+
+
+## Rebuilds the obstacle list and navigation after a fixture changed.
+func _rebuild() -> void:
+	obstacles.clear()
+	opaque.clear()
+	powers.clear()
+	for rect in _walls:
+		obstacles.append(rect)
+		opaque.append(true)
+		powers.append(WALL_TRANSMISSION)
+	for rect in _props:
+		obstacles.append(rect)
+		opaque.append(true)
+		powers.append(SOFT_TRANSMISSION)
+	for fixture in fixtures:
+		if fixture.broken:
+			continue
+		obstacles.append(fixture.rect)
+		# Glass stops bullets and mutes sound but is transparent for vision.
+		opaque.append(fixture.kind != "glass")
+		powers.append(SOFT_TRANSMISSION)
+	_build_navigation()
+	_flows.clear()
+
+
+func _build_navigation() -> void:
+	open_cells.resize(cells)
+	_visited.resize(cells)
+	_visited.fill(0)
+	links.clear()
+	links.resize(cells)
+	for cell in cells:
+		var center := cell_point(cell)
+		open_cells[cell] = int(center.x >= 0.0 and center.x < size.x
+			and center.y >= 0.0 and center.y < size.y and not solid(center, RADIUS))
+	for cell in cells:
+		var adjacent := PackedInt32Array()
+		if cell >= cols and open_cells[cell - cols]:
+			adjacent.append(cell - cols)
+		if cell < cells - cols and open_cells[cell + cols]:
+			adjacent.append(cell + cols)
+		if cell % cols > 0 and open_cells[cell - 1]:
+			adjacent.append(cell - 1)
+		if cell % cols < cols - 1 and open_cells[cell + 1]:
+			adjacent.append(cell + 1)
+		links[cell] = adjacent
+
+
+## Damages a breakable fixture. force smashes it outright, otherwise one hit
+## point is removed. Returns true when the fixture broke (and rebuilds nav).
+func break_fixture(rect: Rect2, force: bool) -> bool:
+	for fixture in fixtures:
+		if fixture.broken or fixture.rect != rect:
+			continue
+		if not force:
+			fixture.health -= 1
+			if fixture.health > 0:
+				return false
+		fixture.broken = true
+		_rebuild()
+		return true
+	return false
+
+
+func solid(position: Vector2, radius: float, ignore_fixtures := false) -> bool:
+	if position.x < 0.0 or position.y < 0.0 or position.x >= size.x or position.y >= size.y:
+		return true
+	var base := _walls.size() + _props.size()
+	var limit := base if ignore_fixtures else obstacles.size()
+	var radius_squared := radius * radius
+	for index in limit:
+		var box := obstacles[index]
+		var dx := position.x - clampf(position.x, box.position.x, box.end.x)
+		var dy := position.y - clampf(position.y, box.position.y, box.end.y)
+		if dx * dx + dy * dy < radius_squared:
+			return true
+	return false
+
+
+func move_actor(position: Vector2, movement: Vector2) -> Vector2:
+	var next := position + Vector2(movement.x, 0.0)
+	if solid(next, RADIUS):
+		next.x = position.x
+	var vertical := next + Vector2(0.0, movement.y)
+	return next if solid(vertical, RADIUS) else vertical
+
+
+## Line of sight. Glass is transparent; `ignored` skips one rect (self).
+func visible(from: Vector2, to: Vector2, ignored := Rect2()) -> bool:
+	var delta := to - from
+	for index in obstacles.size():
+		if not opaque[index]:
+			continue
+		var box := obstacles[index]
+		if ignored.has_area() and box == ignored:
+			continue
+		if _intersects_segment(from, delta, box):
+			return false
+	return true
+
+
+func clear_shot(from: Vector2, to: Vector2) -> bool:
+	return visible(from, to)
+
+
+func can_move_direct(from: Vector2, to: Vector2) -> bool:
+	return visible(from, to) and not solid(from, RADIUS) and not solid(to, RADIUS)
+
+
+## Breadth-first flow field towards `destination`, cached per target cell.
+## When `stop_at` (a cell index) is labelled the search stops early: the
+## chain from that cell back to the destination is already complete, which
+## keeps the per-frame cost low for guards close to their goal. Fully
+## explored fields are cached until a fixture breaks (see _rebuild).
+func flow_to(destination: Vector2, stop_at := -1) -> PackedInt32Array:
+	var root := cell_at(destination)
+	if not open_cells[root]:
+		if links[root].is_empty():
+			var blank := PackedInt32Array()
+			blank.resize(cells)
+			blank.fill(-1)
+			return blank
+		root = links[root][0]
+	if _flows.has(root):
+		return _flows[root]
+	_generation += 1
+	var generation := _generation
+	var path := PackedInt32Array()
+	path.resize(cells)
+	path.fill(-1)
+	var queue := PackedInt32Array()
+	queue.resize(cells)
+	path[root] = root
+	_visited[root] = generation
+	queue[0] = root
+	var head := 0
+	var tail := 1
+	var complete := true
+	while head < tail:
+		var current := queue[head]
+		head += 1
+		for adjacent in links[current]:
+			if _visited[adjacent] == generation:
+				continue
+			_visited[adjacent] = generation
+			path[adjacent] = current
+			if adjacent == stop_at:
+				head = tail
+				complete = false
+				break
+			queue[tail] = adjacent
+			tail += 1
+	if complete:
+		if _flows.size() >= FLOW_CACHE:
+			_flows.erase(_flows.keys()[0])
+		_flows[root] = path
+	return path
+
+
+func waypoint(from: Vector2, flow: PackedInt32Array) -> Vector2:
+	var cell := cell_at(from)
+	if flow[cell] >= 0:
+		return cell_point(flow[cell])
+	for adjacent in links[cell]:
+		if flow[adjacent] >= 0:
+			return cell_point(adjacent)
+	return from
+
+
+static func point(values: Array) -> Vector2:
+	return Vector2(values[0], values[1])
+
+
+static func rectangle(values: Array, offset := 0) -> Rect2:
+	return Rect2(values[offset], values[offset + 1], values[offset + 2], values[offset + 3])
+
+
+func cell_at(position: Vector2) -> int:
+	var column := clampi(floori(position.x / CELL), 0, maxi(cols - 1, 0))
+	var row := clampi(floori(position.y / CELL), 0, maxi(rows - 1, 0))
+	return row * cols + column
+
+
+@warning_ignore("integer_division")
+func cell_point(cell: int) -> Vector2:
+	return Vector2((cell % cols + 0.5) * CELL, (cell / cols + 0.5) * CELL)
+
+
+static func circle_hits(center: Vector2, radius: float, box: Rect2) -> bool:
+	var closest := center.clamp(box.position, box.end)
+	return center.distance_squared_to(closest) < radius * radius
+
+
+static func line_intersects(a: Vector2, b: Vector2, box: Rect2) -> bool:
+	return _intersects_segment(a, b - a, box)
+
+
+static func _intersects_segment(from: Vector2, delta: Vector2, box: Rect2) -> bool:
+	var near := 0.0
+	var far := 1.0
+	for axis in 2:
+		var origin: float = from[axis]
+		var velocity: float = delta[axis]
+		if is_zero_approx(velocity):
+			if origin < box.position[axis] or origin > box.end[axis]:
+				return false
+			continue
+		var a: float = (box.position[axis] - origin) / velocity
+		var b: float = (box.end[axis] - origin) / velocity
+		near = maxf(near, minf(a, b))
+		far = minf(far, maxf(a, b))
+		if near > far:
+			return false
+	return true
