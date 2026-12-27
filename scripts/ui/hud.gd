@@ -6,9 +6,11 @@ extends CanvasLayer
 ## into cached nodes — never creates or frees children per frame.
 
 const ThemeLib := preload("res://scripts/ui/ui_theme.gd")
+const Weapons := preload("res://scripts/weapons.gd")
 
-const SLOT_SIZE := 56.0
-const SLOT_MARGIN := 7.0
+const SLOT_SIZE := 62.0
+const SLOT_MARGIN := 4.0
+const NAME_TIME := 3.0
 const RELOAD_BAR_WIDTH := 120.0
 const RELOAD_BAR_HEIGHT := 5.0
 const HINT_TIME := 4.0
@@ -17,6 +19,9 @@ const FILES := ["w_glock.png", "w_mossberg.png", "w_p90.png"]
 
 var _score: Label
 var _ammo: Label
+var _weapon_name: Label
+var _last_weapon := -1
+var _name_start := -1
 var _reload_box: VBoxContainer
 var _reload_fill: ColorRect
 var _panels: Array[Panel] = []
@@ -106,6 +111,10 @@ func _build_weapon_block(root: Control) -> void:
 	_ammo = ThemeLib.sans_label("10 / 12", 22, Color.WHITE)
 	_ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	box.add_child(_ammo)
+	_weapon_name = ThemeLib.sans_label("", 15, Color(1, 1, 1, 0.85))
+	_weapon_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_weapon_name.visible = false
+	box.add_child(_weapon_name)
 	_reload_box = VBoxContainer.new()
 	_reload_box.add_theme_constant_override("separation", 4)
 	_reload_box.visible = false
@@ -203,6 +212,12 @@ func update_state(state: Dictionary) -> void:
 	var mode := int(state.get("mode", 0))
 	_score.text = "%06d" % int(state.get("score", 0))
 	var index := clampi(int(state.get("weapon_index", 0)), 0, 2)
+	if index != _last_weapon:
+		if _last_weapon != -1:
+			_weapon_name.text = str(Weapons.NAMES[Weapons.IDS[index]])
+			_weapon_name.visible = true
+			_name_start = Time.get_ticks_msec()
+		_last_weapon = index
 	for slot in 3:
 		var selected := slot == index
 		_panels[slot].add_theme_stylebox_override("panel", _slot_style(selected))
@@ -226,6 +241,10 @@ func update_state(state: Dictionary) -> void:
 	_notice.text = notice
 	_crosshair.visible = mode == 1
 	_tick_hint(mode)
+	if _name_start >= 0:
+		var elapsed := (Time.get_ticks_msec() - _name_start) / 1000.0
+		_weapon_name.modulate.a = clampf((NAME_TIME - elapsed) / 0.4, 0.0, 1.0)
+		_weapon_name.visible = _weapon_name.modulate.a > 0.02
 
 
 ## The dash hint shows once per level start and dissolves away.

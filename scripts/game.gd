@@ -160,7 +160,16 @@ func _handle_actions() -> void:
 		actors.set_side_view(side_view)
 		world.set_side_view(side_view)
 	if Input.is_action_just_pressed("pause"):
-		_toggle_pause()
+		# Esc is owned by this poll — exactly one handler per press. An
+		# event-phase resume would be re-paused by this very poll within
+		# the same physics frame, so resume and settings-back live here.
+		if sim.mode == Mode.PLAY and overlays.visible_panel == "":
+			_toggle_pause()
+		elif sim.mode == Mode.PAUSE and overlays.visible_panel == "pause":
+			overlays.hide_all()
+			sim.submit_action(Sim.Action.PAUSE)
+		elif sim.mode == Mode.PAUSE and overlays.visible_panel == "settings":
+			overlays.show_pause_from_settings()
 		return
 	if sim.mode != Mode.PLAY:
 		return
@@ -271,9 +280,6 @@ func _toggle_pause() -> void:
 	if sim.mode == Mode.PLAY:
 		sim.submit_action(Sim.Action.PAUSE)
 		overlays.show_pause()
-	elif sim.mode == Mode.PAUSE and overlays.visible_panel == "pause":
-		overlays.hide_all()
-		sim.submit_action(Sim.Action.PAUSE)
 
 
 func _on_resume() -> void:

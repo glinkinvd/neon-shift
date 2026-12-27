@@ -15,7 +15,7 @@ var _panel := ""
 var _last_state := {}
 
 var _dim: ColorRect
-var _dialog: CenterContainer
+var _dialog: Control
 var _pause_box: VBoxContainer
 var _dead_box: VBoxContainer
 var _done_box: VBoxContainer
@@ -29,6 +29,12 @@ var _settings_first: Button
 var _volume: HSlider
 var _percent: Label
 var _fullscreen: Button
+var _bar_top: ColorRect
+var _bar_bottom: ColorRect
+var _bars_pos := 0.0
+
+const BAR_ASPECT := 21.0 / 9.0
+const BAR_TIME := 0.25
 
 
 func _ready() -> void:
@@ -44,8 +50,36 @@ func _ready() -> void:
 	_dim.visible = false
 	_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_dim)
+	_build_bars(root)
 	_build_dialog(root)
 	_build_settings(root)
+
+
+## Cinematic letterbox: while any overlay is shown the game view crops
+## to 21:9 via black bars sliding in from top and bottom.
+func _build_bars(root: Control) -> void:
+	_bar_top = ColorRect.new()
+	_bar_top.name = "BarTop"
+	_bar_top.color = Color.BLACK
+	_bar_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_bar_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_bar_top)
+	_bar_bottom = ColorRect.new()
+	_bar_bottom.name = "BarBottom"
+	_bar_bottom.color = Color.BLACK
+	_bar_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_bar_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_bar_bottom)
+
+
+func _process(delta: float) -> void:
+	var size := _dim.size
+	var target := maxf(0.0, (size.y - size.x / BAR_ASPECT) * 0.5)
+	var direction := delta / BAR_TIME if _panel != "" else -delta / BAR_TIME
+	_bars_pos = clampf(_bars_pos + direction, 0.0, 1.0)
+	var height := target * smoothstep(0.0, 1.0, _bars_pos)
+	_bar_top.offset_bottom = height
+	_bar_bottom.offset_top = -height
 
 
 var visible_panel: String:
@@ -54,14 +88,12 @@ var visible_panel: String:
 
 
 func _build_dialog(root: Control) -> void:
-	_dialog = CenterContainer.new()
+	_dialog = Control.new()
 	_dialog.name = "Dialog"
 	_dialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_dialog.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dialog.visible = false
 	root.add_child(_dialog)
-	var red: Color = ThemeLib.COLORS["red"]
-	var lime: Color = ThemeLib.COLORS["lime"]
 	_pause_box = _make_box("ПАУЗА", [
 		["ПРОДОЛЖИТЬ", Callable(self, "_on_resume")],
 		["ЗАНОВО", Callable(self, "_on_restart")],
@@ -72,53 +104,55 @@ func _build_dialog(root: Control) -> void:
 	_dead_box = _make_box("ТЫ ПАЛ", [
 		["ЗАНОВО", Callable(self, "_on_restart")],
 		["В МЕНЮ", Callable(self, "_on_menu")],
-	])
+	], ThemeLib.COLORS["red"])
 	_dialog.add_child(_dead_box)
 	_done_box = _make_box("СЕКТОР ЗАЧИЩЕН", [
 		["ЗАНОВО", Callable(self, "_on_restart")],
 		["В МЕНЮ", Callable(self, "_on_menu")],
-	])
+	], ThemeLib.COLORS["lime"])
 	_dialog.add_child(_done_box)
-	var score_boxes := [[_dead_box, red], [_done_box, lime]]
-	for entry in score_boxes:
-		var box: VBoxContainer = entry[0]
-		var label := ThemeLib.sans_label("СЧЁТ 000000", 20, entry[1])
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		box.add_child(label)
-		if box == _dead_box:
-			_dead_score = label
-			_dead_first = _first_button(box)
-		else:
-			_done_score = label
-			_done_first = _first_button(box)
+	_dead_score = _dead_box.get_node("Score") as Label
+	_done_score = _done_box.get_node("Score") as Label
+	_dead_first = _first_button(_dead_box)
+	_done_first = _first_button(_done_box)
 	_pause_first = _first_button(_pause_box)
 
 
-func _make_box(heading: String, buttons: Array) -> VBoxContainer:
+func _make_box(heading: String, buttons: Array, score_color: Color = Color.TRANSPARENT) -> VBoxContainer:
 	var box := VBoxContainer.new()
 	box.name = heading
-	box.add_theme_constant_override("separation", 6)
+	box.add_theme_constant_override("separation", 8)
 	box.alignment = BoxContainer.ALIGNMENT_BEGIN
-	var title := ThemeLib.sans_label(heading, 40, Color.WHITE)
+	var title := ThemeLib.sans_label(heading, 56, Color.WHITE)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	box.add_child(title)
-	var subtitle := ThemeLib.sans_label("", 14, ThemeLib.COLORS["dim"])
+	var subtitle := ThemeLib.sans_label("", 15, ThemeLib.COLORS["dim"])
 	subtitle.name = "Subtitle"
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	box.add_child(subtitle)
+	if score_color != Color.TRANSPARENT:
+		var score := ThemeLib.sans_label("СЧЁТ 000000", 26, score_color)
+		score.name = "Score"
+		score.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		box.add_child(score)
 	var spacer := Control.new()
-	spacer.custom_minimum_size.y = 14
+	spacer.custom_minimum_size.y = 26
 	box.add_child(spacer)
 	var column := VBoxContainer.new()
 	column.name = "Buttons"
-	column.add_theme_constant_override("separation", 2)
+	column.add_theme_constant_override("separation", 4)
 	box.add_child(column)
 	for def in buttons:
-		var button := ThemeLib.text_button(def[0], 22)
+		var button := ThemeLib.text_button(def[0], 32)
 		button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		button.pressed.connect(def[1])
 		column.add_child(button)
 	return box
+
+
+## Anchor a dialog column to the left screen edge, vertically centred.
+func _place(box: Control) -> void:
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 56)
 
 
 func _first_button(box: VBoxContainer) -> Button:
@@ -149,7 +183,7 @@ func _build_settings(root: Control) -> void:
 	box.add_child(top)
 	var back := ThemeLib.text_button("< НАЗАД", 16)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	back.pressed.connect(_show_pause_from_settings)
+	back.pressed.connect(show_pause_from_settings)
 	_settings_first = back
 	top.add_child(back)
 	box.add_child(ThemeLib.sans_label("НАСТРОЙКИ", 28, Color.WHITE))
@@ -187,6 +221,7 @@ func show_pause() -> void:
 	_dead_box.visible = false
 	_done_box.visible = false
 	_subtitle(_pause_box, "")
+	_place(_pause_box)
 	_pause_first.grab_focus.call_deferred()
 
 
@@ -219,6 +254,7 @@ func _show_dead() -> void:
 		_done_box.visible = false
 		_subtitle(_dead_box, str(_last_state.get("stage_name", "")))
 		_dead_score.text = "СЧЁТ %06d" % int(_last_state.get("score", 0))
+		_place(_dead_box)
 		_dead_first.grab_focus.call_deferred()
 
 
@@ -233,6 +269,7 @@ func _show_done() -> void:
 		_done_box.visible = true
 		_subtitle(_done_box, str(_last_state.get("stage_name", "")))
 		_done_score.text = "СЧЁТ %06d" % int(_last_state.get("score", 0))
+		_place(_done_box)
 		_done_first.grab_focus.call_deferred()
 
 
@@ -244,10 +281,12 @@ func _show_settings() -> void:
 	_settings_first.grab_focus.call_deferred()
 
 
-func _show_pause_from_settings() -> void:
+## Esc from the in-pause settings screen: back to the pause menu.
+func show_pause_from_settings() -> void:
 	_settings_overlay.visible = false
 	_dialog.visible = true
 	_panel = "pause"
+	_place(_pause_box)
 	_pause_first.grab_focus.call_deferred()
 
 
@@ -264,9 +303,6 @@ func _on_menu() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and _panel == "pause":
-		resume_requested.emit()
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("confirm") and _panel in ["dead", "done"]:
+	if event.is_action_pressed("confirm") and _panel in ["dead", "done"]:
 		restart_requested.emit()
 		get_viewport().set_input_as_handled()
