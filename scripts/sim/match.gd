@@ -193,6 +193,8 @@ func _restart() -> void:
 
 
 func advance(delta: float) -> void:
+	# Resets the per-frame flow-field refresh budget after fixture breaks.
+	geometry.begin_frame()
 	clock += delta
 	_refresh_gait()
 	if mode != Mode.PLAY:

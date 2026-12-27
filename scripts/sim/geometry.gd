@@ -23,6 +23,9 @@ var links: Array[PackedInt32Array] = []
 var _walls: Array[Rect2] = []
 var _props: Array[Rect2] = []
 var _flows := {}
+var _pending := {}
+var _budget := 0
+var _last_complete := false
 var _visited := PackedInt32Array()
 var _generation := 0
 
@@ -67,6 +70,46 @@ func _rebuild() -> void:
 	_flows.clear()
 
 
+func _refresh_obstacles() -> void:
+	obstacles.clear()
+	opaque.clear()
+	powers.clear()
+	for rect in _walls:
+		obstacles.append(rect)
+		opaque.append(true)
+		powers.append(WALL_TRANSMISSION)
+	for rect in _props:
+		obstacles.append(rect)
+		opaque.append(true)
+		powers.append(SOFT_TRANSMISSION)
+	for fixture in fixtures:
+		if fixture.broken:
+			continue
+		obstacles.append(fixture.rect)
+		# Glass stops bullets and mutes sound but is transparent for vision.
+		opaque.append(fixture.kind != "glass")
+		powers.append(SOFT_TRANSMISSION)
+
+
+func _refresh_cell(cell: int) -> void:
+	var center := cell_point(cell)
+	open_cells[cell] = int(center.x >= 0.0 and center.x < size.x
+		and center.y >= 0.0 and center.y < size.y and not solid(center, RADIUS))
+
+
+func _link_cell(cell: int) -> void:
+	var adjacent := PackedInt32Array()
+	if cell >= cols and open_cells[cell - cols]:
+		adjacent.append(cell - cols)
+	if cell < cells - cols and open_cells[cell + cols]:
+		adjacent.append(cell + cols)
+	if cell % cols > 0 and open_cells[cell - 1]:
+		adjacent.append(cell - 1)
+	if cell % cols < cols - 1 and open_cells[cell + 1]:
+		adjacent.append(cell + 1)
+	links[cell] = adjacent
+
+
 func _build_navigation() -> void:
 	open_cells.resize(cells)
 	_visited.resize(cells)
@@ -74,20 +117,28 @@ func _build_navigation() -> void:
 	links.clear()
 	links.resize(cells)
 	for cell in cells:
-		var center := cell_point(cell)
-		open_cells[cell] = int(center.x >= 0.0 and center.x < size.x
-			and center.y >= 0.0 and center.y < size.y and not solid(center, RADIUS))
+		_refresh_cell(cell)
 	for cell in cells:
-		var adjacent := PackedInt32Array()
-		if cell >= cols and open_cells[cell - cols]:
-			adjacent.append(cell - cols)
-		if cell < cells - cols and open_cells[cell + cols]:
-			adjacent.append(cell + cols)
-		if cell % cols > 0 and open_cells[cell - 1]:
-			adjacent.append(cell - 1)
-		if cell % cols < cols - 1 and open_cells[cell + 1]:
-			adjacent.append(cell + 1)
-		links[cell] = adjacent
+		_link_cell(cell)
+
+
+## After one fixture changed, refresh only the nav cells whose openness
+## can differ (centers within RADIUS of the rect) plus the border ring
+## whose links point into them — a full-grid rebuild here was the freeze
+## on every door and glass panel.
+func _rebuild_region(rect: Rect2) -> void:
+	_refresh_obstacles()
+	var region := rect.grow(RADIUS + 2.0 * CELL)
+	var col0 := clampi(floori(region.position.x / CELL) - 1, 0, cols - 1)
+	var row0 := clampi(floori(region.position.y / CELL) - 1, 0, rows - 1)
+	var col1 := clampi(floori(region.end.x / CELL) + 1, 0, cols - 1)
+	var row1 := clampi(floori(region.end.y / CELL) + 1, 0, rows - 1)
+	for row in range(row0, row1 + 1):
+		for col in range(col0, col1 + 1):
+			_refresh_cell(row * cols + col)
+	for row in range(maxi(row0 - 1, 0), mini(row1 + 1, rows - 1) + 1):
+		for col in range(maxi(col0 - 1, 0), mini(col1 + 1, cols - 1) + 1):
+			_link_cell(row * cols + col)
 
 
 ## Damages a breakable fixture. force smashes it outright, otherwise one hit
@@ -101,9 +152,22 @@ func break_fixture(rect: Rect2, force: bool) -> bool:
 			if fixture.health > 0:
 				return false
 		fixture.broken = true
-		_rebuild()
+		_rebuild_region(rect)
+		# Cached flow fields are still valid routes (they just avoid the
+		# new hole), so instead of dropping them all — which made every
+		# guard rebuild a full BFS in the same frame — park them in a
+		# pending set that refreshes a few per frame (see begin_frame).
+		for root in _flows.keys():
+			_pending[root] = _flows[root]
+		_flows.clear()
 		return true
 	return false
+
+
+## Called once per sim frame; bounds how many stale flow fields refresh
+## per frame so a fixture break never spikes the frame time.
+func begin_frame() -> void:
+	_budget = 2
 
 
 func solid(position: Vector2, radius: float, ignore_fixtures := false) -> bool:
@@ -167,6 +231,28 @@ func flow_to(destination: Vector2, stop_at := -1) -> PackedInt32Array:
 		root = links[root][0]
 	if _flows.has(root):
 		return _flows[root]
+	if _pending.has(root):
+		# A cached route invalidated by a fixture break. Refresh at most
+		# _budget fields per frame; until then the stale route — still
+		# walkable, just not through the new hole — keeps guards moving.
+		if _budget > 0:
+			_budget -= 1
+			_pending.erase(root)
+			var fresh := _search(root, -1)
+			_flows[root] = fresh
+			return fresh
+		return _pending[root]
+	var path := _search(root, stop_at)
+	if _last_complete:
+		if _flows.size() >= FLOW_CACHE:
+			_flows.erase(_flows.keys()[0])
+		_flows[root] = path
+	return path
+
+
+## One breadth-first pass from `root`; when `stop_at` is labelled the
+## search ends early (incomplete results are never cached).
+func _search(root: int, stop_at: int) -> PackedInt32Array:
 	_generation += 1
 	var generation := _generation
 	var path := PackedInt32Array()
@@ -179,7 +265,7 @@ func flow_to(destination: Vector2, stop_at := -1) -> PackedInt32Array:
 	queue[0] = root
 	var head := 0
 	var tail := 1
-	var complete := true
+	_last_complete = true
 	while head < tail:
 		var current := queue[head]
 		head += 1
@@ -190,14 +276,10 @@ func flow_to(destination: Vector2, stop_at := -1) -> PackedInt32Array:
 			path[adjacent] = current
 			if adjacent == stop_at:
 				head = tail
-				complete = false
+				_last_complete = false
 				break
 			queue[tail] = adjacent
 			tail += 1
-	if complete:
-		if _flows.size() >= FLOW_CACHE:
-			_flows.erase(_flows.keys()[0])
-		_flows[root] = path
 	return path
 
 
