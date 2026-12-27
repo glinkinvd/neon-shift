@@ -170,8 +170,8 @@ func _physics_process(delta: float) -> void:
 	if spent > 4000:
 		marks += " effects=%d" % spent
 		t = Time.get_ticks_usec()
-	# Locked-door labels brighten as the player walks up to them.
-	world.update_door_labels(sim.player.position, sim.floor_number - 1)
+	# Doors look shut until the player closes in on an accessible one.
+	world.update_doors(sim.player.position, sim.floor_number - 1)
 	hud.update_state(_hud_state())
 	overlays.sync_state(_overlay_state())
 	spent = Time.get_ticks_usec() - t

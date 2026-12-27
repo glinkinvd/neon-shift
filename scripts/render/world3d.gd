@@ -38,7 +38,10 @@ const MONITOR_CASE := Color("14181f")
 const LED_RED := Color("ff5c5c")
 const LED_GREEN := Color("57e389")
 const OFFICE_PROP_DIR := "res://assets/office/props/"
-const THRESHOLD := Color("454d5f")
+## Doors look shut until the player walks up to an accessible one; the
+## hysteresis keeps a leaf from flickering on the boundary.
+const DOOR_OPEN_DIST := 110.0
+const DOOR_CLOSE_DIST := 170.0
 
 const ROOM_COLORS := {
 	"openspace": Color("222735"), "corridor": Color("2e3444"),
@@ -74,6 +77,10 @@ var _level: Dictionary
 var _fixtures: Dictionary = {}
 var _monitors: Array = []
 var _door_labels: Array = []
+## Every office door's leaf: shut until the player closes in on an
+## accessible one (see update_doors). Locked doors carry their LED here
+## and green up when the matching card is taken — the leaf stays shut.
+var _animated_doors: Array = []
 var _floor_containers: Array = []
 var _owner: Node3D = self
 var _office := false
@@ -237,45 +244,22 @@ func remove_monitor(x: float, y: float, w: float, h: float, floor_index := 0) ->
 			return
 
 
-## The matching card opened its doors on one floor: the leaf drops to the
-## floor (an open passage), the LED greens up and stays as the marker of
-## the open doorway, and the red label never shows again.
-func set_unlocked_floor(floor_index: int, lock: String) -> void:
-	for pair in _fixtures.values():
-		if int(pair.get("floor", -1)) != floor_index:
-			continue
-		if String(pair.get("lock", "")) != lock:
-			continue
-		_open_leaf(pair)
-	for label in _door_labels:
-		if int(label.floor) == floor_index and String(label.lock) == lock:
-			label.open = true
-			(label.node as Label3D).visible = false
-
-
 ## Card colors are unique per floor, so unlocking a color everywhere hits
-## exactly one floor — the one whose doors it opens.
+## exactly one floor — the one whose doors it opens. The leaf stays shut:
+## the door becomes accessible, and opens when the player walks up to it.
 func set_unlocked_everywhere(lock: String) -> void:
-	for pair in _fixtures.values():
-		if String(pair.get("lock", "")) != lock:
+	for door in _animated_doors:
+		if String(door.lock) != lock:
 			continue
-		_open_leaf(pair)
+		door.unlocked = true
+		var led: Dictionary = door.led
+		if not led.is_empty():
+			(led.node as MeshInstance3D).visible = true
+			_set_led(led, LED_GREEN)
 	for label in _door_labels:
 		if String(label.lock) == lock:
 			label.open = true
 			(label.node as Label3D).visible = false
-
-
-func _open_leaf(pair: Dictionary) -> void:
-	var box_node: MeshInstance3D = pair.get("box")
-	if box_node != null:
-		box_node.visible = false
-	var top: MeshInstance3D = pair["top"]
-	top.position.y = 0.03
-	var led: Dictionary = pair.get("led", {})
-	if not led.is_empty():
-		(led.node as MeshInstance3D).visible = true
-		_set_led(led, LED_GREEN)
 
 
 func _set_led(led: Dictionary, color: Color) -> void:
@@ -285,9 +269,9 @@ func _set_led(led: Dictionary, color: Color) -> void:
 
 
 ## Restore every dynamic visual: fixture art and boxes, monitor screens,
-## door LEDs, the locked-door labels. The sim rebuilds fresh geometry on
-## restart — the world must match, or open doorways keep their gone leaves
-## while their hitboxes are back.
+## door LEDs, leaves and the locked-door labels. The sim rebuilds fresh
+## geometry on restart — the world must match, or open doorways keep their
+## gone leaves while their hitboxes are back.
 func reset_dynamic() -> void:
 	for pair in _fixtures.values():
 		if pair.get("broken") != null:
@@ -304,6 +288,15 @@ func reset_dynamic() -> void:
 		if not led.is_empty():
 			(led.node as MeshInstance3D).visible = true
 			_set_led(led, LED_RED)
+	for door in _animated_doors:
+		door.unlocked = false
+		door.open = false
+		(door.box as MeshInstance3D).visible = true
+		(door.top as MeshInstance3D).visible = true
+		var door_led: Dictionary = door.led
+		if not door_led.is_empty():
+			(door_led.node as MeshInstance3D).visible = true
+			_set_led(door_led, LED_RED)
 	for label in _door_labels:
 		label.open = false
 		(label.node as Label3D).visible = false
@@ -604,28 +597,17 @@ func _build_office_fixtures(level: Dictionary, floor_index: int) -> void:
 	for door in level.doors:
 		var rect := Rect2(float(door[0]), float(door[1]), float(door[2]), float(door[3]))
 		var lock := String(door[4]) if door.size() > 4 else ""
-		if lock == "":
-			# A free doorway is a plain passage: a light floor strip marks
-			# it so a gap in the wall reads as a doorway, not a hole.
-			_door_threshold(rect)
-			continue
 		_office_door(rect, floor_index, lock)
 	for glass in level.glass:
 		_office_fixture(Rect2(float(glass[0]), float(glass[1]), float(glass[2]), float(glass[3])),
 			floor_index, "glass", "", "")
 
 
-## A light floor strip in a free doorway.
-func _door_threshold(rect: Rect2) -> void:
-	var node := _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
-		Vector3((rect.position.x + rect.size.x * 0.5) / PPU, FLOOR_Y + 0.01,
-			(rect.position.y + rect.size.y * 0.5) / PPU), null)
-	node.material_override.albedo_color = THRESHOLD
-
-
-## A card-locked door: a solid leaf tinted to its card color, a red LED and
-## a persistent label naming the color. The matching card turns it into an
-## open passage (set_unlocked_everywhere).
+## Every office door wears a leaf and looks shut until the player walks up
+## to an accessible one (see update_doors). A card-locked leaf is tinted to
+## its card color, carries a red LED and a label naming the color; the
+## matching card greens the LED but the leaf stays shut — it opens on
+## approach just like any other door.
 func _office_door(rect: Rect2, floor_index: int, lock: String) -> void:
 	var cx := (rect.position.x + rect.size.x * 0.5) / PPU
 	var cz := (rect.position.y + rect.size.y * 0.5) / PPU
@@ -634,18 +616,21 @@ func _office_door(rect: Rect2, floor_index: int, lock: String) -> void:
 	var top := _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
 		Vector3(cx, WALL_H + 0.012, cz), office_texture("door_office.png"))
 	var m := top.material_override
-	m.albedo_color = LOCK_TINT.get(lock, Color.WHITE)
-	var led := _door_led(rect, cx, cz)
-	_fixtures[_fixture_key(floor_index, rect.position.x, rect.position.y, rect.size.x, rect.size.y)] = {
-		"mat": m, "top": top, "box": box_node, "intact": m.albedo_texture, "broken": null,
-		"led": led, "lock": lock, "floor": floor_index,
-	}
-	_door_labels.append(_door_label(rect, floor_index, lock))
+	var led := {}
+	if lock != "":
+		m.albedo_color = LOCK_TINT.get(lock, Color.WHITE)
+		led = _door_led(rect, cx, cz)
+		_door_labels.append(_door_label(rect, floor_index, lock))
+	_animated_doors.append({
+		"box": box_node, "top": top, "center": rect.get_center(),
+		"floor": floor_index, "lock": lock, "led": led,
+		"unlocked": false, "open": false,
+	})
 
 
 ## A locked door explains itself in the world: a persistent red label above
 ## the leaf naming the card color. No timer, no pulse — the alpha follows
-## the player's distance (see update_door_labels), and it draws over every
+## the player's distance (see update_doors), and it draws over every
 ## sprite, so the character can never cover it.
 func _door_label(rect: Rect2, floor_index: int, lock: String) -> Dictionary:
 	var node := Label3D.new()
@@ -666,10 +651,23 @@ func _door_label(rect: Rect2, floor_index: int, lock: String) -> Dictionary:
 		"mod": Color("ff5c5c"), "out": Color("201018"), "open": false}
 
 
-## Distance alpha for the locked-door labels of the active floor: invisible
-## beyond ~320 px, fully bright up close. Locked doors only — an opened
-## doorway stays silent.
-func update_door_labels(player: Vector2, floor_index: int) -> void:
+## Per-frame door state for the active floor: an accessible leaf (no lock,
+## or its card is taken) opens when the player walks up to it and shuts
+## again once they walk away; locked leaves stay shut. The locked-door
+## labels brighten with distance on top of that.
+func update_doors(player: Vector2, floor_index: int) -> void:
+	for door in _animated_doors:
+		if int(door.floor) != floor_index:
+			continue
+		var accessible := String(door.lock) == "" or bool(door.unlocked)
+		var dist := player.distance_to(door.center)
+		if bool(door.open):
+			if not accessible or dist > DOOR_CLOSE_DIST:
+				door.open = false
+		elif accessible and dist <= DOOR_OPEN_DIST:
+			door.open = true
+		(door.box as MeshInstance3D).visible = not bool(door.open)
+		(door.top as MeshInstance3D).visible = not bool(door.open)
 	for label in _door_labels:
 		var node: Label3D = label.node
 		if bool(label.open) or int(label.floor) != floor_index:
