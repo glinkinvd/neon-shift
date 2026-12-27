@@ -110,14 +110,16 @@ func _load() -> void:
 	player = {
 		"position": Geometry.point(_level.start), "angle": -PI / 2.0, "aim": -PI / 2.0,
 		"steps": 0.0, "step_angle": 0.0, "step_at": -10.0, "gait": 0.0, "fallen": false,
-		# The office campaign starts shotgun-only (the intro pulls it from the
-		# pocket); the other slots become purchases later.
-		"weapon": "mossberg", "inventory": {}, "cooldown": 0.0, "reload_left": 0.0,
+		# The office campaign starts shotgun-only (the intro pulls it from
+		# the pocket); the other slots are vending purchases.
+		"weapon": "mossberg", "owned": ["mossberg"], "inventory": {},
+		"cooldown": 0.0, "reload_left": 0.0,
 		"dash_left": 0.0, "dash_cd": 0.0, "strike_left": 0.0, "recoil": 0.0,
 	}
 	for id in Weapons.IDS:
-		var spec: Dictionary = Weapons.SPECS[id]
-		player.inventory[id] = {"loaded": spec.loaded, "reserve": spec.reserve}
+		if (player.owned as Array).has(id):
+			var spec: Dictionary = Weapons.SPECS[id]
+			player.inventory[id] = {"loaded": spec.loaded, "reserve": spec.reserve}
 	guards.clear()
 	var index := 0
 	for spawn in _level.guards:
@@ -359,11 +361,29 @@ func _equip(index: int) -> void:
 	var id: String = Weapons.IDS[index]
 	if player.weapon == id:
 		return
+	# Locked slots refuse to switch and say so over the hero.
+	if not (player.owned as Array).has(id):
+		_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
+			"text": "СЛОТ ЗАКРЫТ"})
+		_emit({"type": "sound", "name": "empty"})
+		return
 	player.weapon = id
 	player.reload_left = 0.0
 	player.cooldown = maxf(player.cooldown, EQUIP_COOLDOWN)
 	player.recoil = 0.0
 	_emit({"type": "sound", "name": "equip"})
+
+
+## The vending machine opens a weapon slot: it joins the inventory loaded
+## from its spec.
+func unlock_weapon(id: String) -> void:
+	if (player.owned as Array).has(id) or not Weapons.SPECS.has(id):
+		return
+	player.owned.append(id)
+	var spec: Dictionary = Weapons.SPECS[id]
+	player.inventory[id] = {"loaded": spec.loaded, "reserve": spec.reserve}
+	_emit({"type": "notice", "message": "КУПЛЕНО: %s" % Weapons.NAMES[id]})
+	_emit({"type": "sound", "name": "card"})
 
 
 func _reload() -> void:
@@ -486,6 +506,8 @@ func _knock_out(guard: Dictionary, angle: float, heavy: bool) -> void:
 	_emit({"type": "guard_down", "x": guard.position.x, "y": guard.position.y,
 		"angle": angle, "heavy": heavy, "reward": reward, "sound": "hit"})
 	_emit({"type": "float", "x": guard.position.x, "y": guard.position.y, "text": "+%d" % reward})
+	_spawn_tokens(guard.position, 4 if String(guard.get("role", "")) == "boss" else 3,
+		10 if String(guard.get("role", "")) == "boss" else 5)
 	if guard.weapon != "":
 		pickups.append({"position": guard.position, "count": 2, "kind": "supply"})
 	if remaining == 0:
@@ -532,6 +554,12 @@ func _update_pickups() -> void:
 						stock.reserve + ceili(spec.crate * pickup.count / 4.0))
 					_emit({"type": "sound", "name": "pickup"})
 					pickups.remove_at(index)
+			elif kind == "token":
+				# The wallet lives on the campaign (it survives floor
+				# switches); the sim just reports the pickup.
+				_emit({"type": "token", "value": int(pickup.get("value", 5))})
+				_emit({"type": "sound", "name": "token"})
+				pickups.remove_at(index)
 			else:
 				_take_card(kind)
 				pickups.remove_at(index)
@@ -1033,6 +1061,21 @@ func _destroy_monitor(monitor: Dictionary) -> void:
 	_emit({"type": "monitor_broken", "x": monitor.rect.position.x, "y": monitor.rect.position.y,
 		"w": monitor.rect.size.x, "h": monitor.rect.size.y, "sound": "monitor"})
 	_emit({"type": "float", "x": center.x, "y": center.y, "text": "+%d" % MONITOR_SCORE})
+	_spawn_tokens(center, 2, 5)
+
+
+## Tokens scatter around a death site: each lands on a spot clear of solids
+## (fallback stays at the center — bodies never die inside walls).
+func _spawn_tokens(center: Vector2, count: int, value: int) -> void:
+	for i in count:
+		var at := center
+		for offset in [Vector2(10, 0), Vector2(-10, 0), Vector2(0, 10), Vector2(0, -10),
+				Vector2(14, 14), Vector2(-14, -14), Vector2(14, -14), Vector2(-14, 14)]:
+			var candidate: Vector2 = center + offset.rotated(randf() * TAU)
+			if not geometry.solid(candidate, 4.0):
+				at = candidate
+				break
+		pickups.append({"position": at, "kind": "token", "value": value})
 
 
 ## Walking into a door opens it (free or card-unlocked); a locked one thuds
@@ -1075,8 +1118,8 @@ func _take_card(kind: String) -> void:
 	elif kind == "stair":
 		_emit({"type": "card", "kind": "stair"})
 		_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
-			"text": "КАРТА ЛЕСТНИЦЫ"})
-		_emit({"type": "notice", "message": "КАРТА ЛЕСТНИЦЫ · СОСЕДНИЕ ЭТАЖИ ОТКРЫТЫ"})
+			"text": "КЛЮЧ-КАРТА ДОСТУПА"})
+		_emit({"type": "notice", "message": "КЛЮЧ-КАРТА · СОСЕДНИЕ ЭТАЖИ ОТКРЫТЫ"})
 		_emit({"type": "sound", "name": "card"})
 
 

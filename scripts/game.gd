@@ -461,6 +461,8 @@ func _hud_state() -> Dictionary:
 		"notice": _notice if _notice_left > 0.0 else "",
 		"floor": sim.floor_number,
 		"cards": {"master": sim.master_taken, "stair": sim.stair_taken},
+		"tokens": sim.wallet,
+		"owned": sim.player.owned,
 	}
 
 

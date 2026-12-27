@@ -26,6 +26,8 @@ var active := 0
 var pitch := 3.2
 var stair_taken := false
 
+var wallet := 0
+
 var master_taken: bool:
 	get: return _m().master_taken
 
@@ -231,6 +233,7 @@ func submit_action(action: int, aim := 0.0) -> void:
 func _rebuild() -> void:
 	active = int(data.get("start_floor", 0))
 	stair_taken = false
+	wallet = 0
 	floors.clear()
 	for level in data.floors:
 		floors.append(MatchLib.new(level))
@@ -257,6 +260,10 @@ func tension() -> String:
 ## doors on every floor at once (free backtracking, per the design).
 func _collect_events() -> void:
 	for event in _m().drain_events():
+		if event.type == "token":
+			# The wallet lives here: it survives floor switches and dies
+			# only with the full campaign restart.
+			wallet += int(event.get("value", 0))
 		if event.type == "card" and String(event.get("kind", "")) == "stair":
 			stair_taken = true
 			for floor_match in floors:

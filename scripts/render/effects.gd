@@ -581,8 +581,8 @@ func _on_door_locked(event: Dictionary) -> void:
 	item.age = 0.0
 	item.life = 1.3
 	var node: Label3D = item.node
-	node.text = "НУЖНА КАРТА ЛЕСТНИЦЫ" if bool(event.get("stair", false)) \
-		else "НУЖНА КАРТА-ПРОПУСК"
+	# One unambiguous phrase for every card lock.
+	node.text = "НУЖНА КЛЮЧ-КАРТА С ДОСТУПОМ"
 	node.position = _world_pos(Vector2(event.x + event.w * 0.5, event.y + event.h * 0.5),
 		floor_y + 2.3)
 	item.base_y = node.position.y

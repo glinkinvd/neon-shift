@@ -62,6 +62,7 @@ const BLIPS := {
 	"hit": [300.0, 200.0, 0.08, false, 0.28, 20.0],    # impacts, frequent
 	"fail": [440.0, 170.0, 0.25, false, 0.38, 8.0],    # player down, falling
 	"pickup": [780.0, 1240.0, 0.10, false, 0.30, 14.0],# ammo picked up
+	"token": [1040.0, 1560.0, 0.09, false, 0.30, 12.0],# token coin picked up
 	"unlock": [660.0, 990.0, 0.16, true, 0.30, 12.0],  # card lock released
 	"monitor": [900.0, 140.0, 0.22, false, 0.36, 10.0],# CRT pop / subagent spawn
 	"card": [880.0, 1320.0, 0.14, false, 0.32, 9.0],   # keycard picked up

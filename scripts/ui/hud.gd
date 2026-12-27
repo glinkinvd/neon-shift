@@ -15,11 +15,13 @@ const RELOAD_BAR_WIDTH := 120.0
 const RELOAD_BAR_HEIGHT := 5.0
 const HINT_TIME := 4.0
 const IDLE_TINT := Color(0.5, 0.53, 0.6, 0.55)
+const LOCKED_TINT := Color(0.16, 0.16, 0.2, 0.9)
 const FILES := ["w_glock.png", "w_mossberg.png", "w_p90.png"]
 const CURSOR_SIZE := 32
 const CURSOR_COLOR := Color("f34e91")
 
 var _score: Label
+var _tokens: Label
 var _floor_label: Label
 var _card_master: Label
 var _card_stair: Label
@@ -31,6 +33,7 @@ var _reload_box: VBoxContainer
 var _reload_fill: ColorRect
 var _panels: Array[Panel] = []
 var _icons: Array[TextureRect] = []
+var _slot_locked: Array[Label] = []
 var _slot_styles: Dictionary = {}
 var _selected := 0
 var _notice: Label
@@ -76,7 +79,7 @@ func _build_floor(root: Control) -> void:
 	_card_master = ThemeLib.sans_label("ПРОПУСК", 13, ThemeLib.COLORS["dim"])
 	_card_master.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cards.add_child(_card_master)
-	_card_stair = ThemeLib.sans_label("ЛЕСТНИЦА", 13, ThemeLib.COLORS["dim"])
+	_card_stair = ThemeLib.sans_label("ДОСТУП", 13, ThemeLib.COLORS["dim"])
 	_card_stair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cards.add_child(_card_stair)
 
@@ -159,6 +162,17 @@ func _build_weapon_block(root: Control) -> void:
 		digit.offset_bottom = 15
 		digit.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(digit)
+		# Locked slots (vending purchases) dim the icon and flag themselves.
+		var locked := ThemeLib.sans_label("ЗАКР.", 10, ThemeLib.COLORS["red"])
+		locked.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		locked.offset_left = -36
+		locked.offset_right = -2
+		locked.offset_top = -16
+		locked.offset_bottom = -2
+		locked.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		locked.visible = false
+		slot.add_child(locked)
+		_slot_locked.append(locked)
 	_ammo = ThemeLib.sans_label("10 / 12", 22, Color.WHITE)
 	_ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	box.add_child(_ammo)
@@ -205,6 +219,9 @@ func _build_score(root: Control) -> void:
 	_score = ThemeLib.sans_label("000000", 26, Color.WHITE)
 	_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	box.add_child(_score)
+	_tokens = ThemeLib.sans_label("ТОКЕНЫ 000", 15, ThemeLib.COLORS["amber"])
+	_tokens.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	box.add_child(_tokens)
 
 
 func _build_notice(root: Control) -> void:
@@ -285,12 +302,17 @@ func update_state(state: Dictionary) -> void:
 			_weapon_name.visible = true
 			_name_start = Time.get_ticks_msec()
 		_last_weapon = index
+	var owned: Array = state.get("owned", ["glock", "mossberg", "p90"])
+	_tokens.text = "ТОКЕНЫ %03d" % int(state.get("tokens", 0))
 	if index != _selected:
 		_selected = index
-		for slot in 3:
-			var selected := slot == _selected
-			_panels[slot].add_theme_stylebox_override("panel", _slot_styles[selected])
-			_icons[slot].modulate = Color.WHITE if selected else IDLE_TINT
+	for slot in 3:
+		var selected := slot == _selected
+		var has: bool = owned.has(Weapons.IDS[slot])
+		_panels[slot].add_theme_stylebox_override("panel", _slot_styles[selected])
+		_slot_locked[slot].visible = not has
+		_icons[slot].modulate = LOCKED_TINT if not has \
+			else (Color.WHITE if selected else IDLE_TINT)
 	var loaded := int(state.get("loaded", 0))
 	var reserve := int(state.get("reserve", 0))
 	var capacity := int(state.get("capacity", 0))

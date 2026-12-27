@@ -32,10 +32,10 @@ static func floor_data(index: int) -> Dictionary:
 		"brief": "Зачисти этаж: мониторы рожают субагентов, пока их не разбить.",
 		"size": [1440, 820],
 		"rooms": [
-			["openspace", 20, 20, 560, 780],
-			["openspace", 600, 260, 100, 540],
-			["stair", 600, 20, 100, 220],
-			["corridor", 720, 20, 140, 780],
+			["openspace", 20, 20, 520, 780],
+			["openspace", 540, 320, 180, 480],
+			["stair", 560, 20, 160, 280],
+			["corridor", 740, 20, 120, 780],
 			["office", 880, 20, 540, 140, "СВ-1"],
 			["office", 880, 180, 540, 140, "СВ-2"],
 			["meeting", 880, 340, 540, 110, "Переговорка"],
@@ -47,10 +47,10 @@ static func floor_data(index: int) -> Dictionary:
 		"walls": [
 			[0, 0, 1440, 20], [0, 800, 1440, 20], [0, 0, 20, 820], [1420, 0, 20, 820],
 			# The shaft cell: west wall and the south band with the stair door.
-			[580, 20, 20, 220],
-			[600, 240, 30, 20], [690, 240, 10, 20],
+			[540, 20, 20, 280],
+			[560, 300, 40, 20], [660, 300, 60, 20],
 			# Corridor west wall with the openspace opening (y480..560).
-			[700, 20, 20, 460], [700, 560, 20, 240],
+			[720, 20, 20, 460], [720, 560, 20, 240],
 			# Corridor east wall: segments between the five room doors and
 			# the meeting-room glass pane.
 			[860, 20, 20, 30], [860, 130, 20, 80], [860, 290, 20, 70],
@@ -64,7 +64,7 @@ static func floor_data(index: int) -> Dictionary:
 			[50, 352, 300, 14], [370, 352, 180, 14],
 		],
 		"doors": [
-			[630, 240, 60, 20, stair_lock, "stair"],
+			[600, 300, 60, 20, stair_lock, "stair"],
 			[860, 50, 20, 80, "floor"],
 			[860, 210, 20, 80, ""],
 			[860, 360, 20, 60, "floor"],
@@ -85,10 +85,10 @@ static func floor_data(index: int) -> Dictionary:
 			["chair", 430, 328, 24, 24],
 			["chair", 110, 448, 24, 24], ["chair", 270, 448, 24, 24],
 			["chair", 430, 448, 24, 24],
-			["plant", 40, 40, 32, 32], ["plant", 540, 40, 32, 32],
+			["plant", 40, 40, 32, 32], ["plant", 500, 40, 32, 32],
 			["plant", 40, 750, 32, 32], ["plant", 540, 750, 32, 32],
 			# The strip south of the shaft.
-			["locker", 610, 300, 44, 48], ["plant", 610, 380, 32, 32],
+			["locker", 600, 380, 44, 48], ["plant", 600, 470, 32, 32],
 			# The hero's desk: the vibecoding monitor (dead screen, no spawner).
 			["desk", 80, 640, 96, 48],
 			["chair", 130, 700, 24, 24],
@@ -146,6 +146,6 @@ static func floor_data(index: int) -> Dictionary:
 		"saves": [
 			[960, 720],
 		],
-		"stairs": [600, 20, 100, 220],
+		"stairs": [560, 20, 160, 280],
 	}
 	return level

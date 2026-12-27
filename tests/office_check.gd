@@ -12,9 +12,9 @@ const GeometryLib := preload("res://scripts/sim/geometry.gd")
 
 const DT := 1.0 / 60.0
 
-# The stairwell ring of the placeholder floors: shaft [600,20,100,220]
+# The stairwell ring of the placeholder floors: shaft [560,20,160,280]
 # shrunk by the campaign's 24 px inset.
-const RING := Rect2(624, 44, 52, 172)
+const RING := Rect2(584, 44, 112, 232)
 
 
 ## Tangent of the ring at the player's projected point — the walking
@@ -79,10 +79,20 @@ func _initialize() -> void:
 			print("OFFICE FAIL: guard spawns inside a solid: %s" % str(spawn))
 			failures += 1
 
+	# 1c) The campaign starts shotgun-only: locked slots refuse to switch.
+	session.submit_action(Campaign.Action.EQUIP_2, 0.0)
+	session.advance(DT)
+	if session.player.weapon != "mossberg":
+		print("OFFICE FAIL: locked slot switched weapons")
+		failures += 1
+	if (session.player.owned as Array).has("p90"):
+		print("OFFICE FAIL: p90 owned at start")
+		failures += 1
+
 	# 2) Climb: steer along the stairwell ring's tangent — a real walk around
 	# the spiral; crossing the ring seam switches floors. The ring entry
 	# sits under the stair door in the shaft's south wall.
-	session.player.position = Vector2(660, 216)
+	session.player.position = Vector2(630, 276)
 	session.set_local_input(Vector2(0, -1), -PI / 2.0, false)
 	session.advance(DT)  # initializes the ring parameter
 	var switched := false
@@ -201,6 +211,9 @@ func _initialize() -> void:
 			session.advance(DT)
 		if not session.stair_taken:
 			print("OFFICE FAIL: stair card not registered")
+			failures += 1
+		if session.wallet <= 0:
+			print("OFFICE FAIL: wallet empty after the boss")
 			failures += 1
 		var stair_unlocked := true
 		for floor_match in session.floors:
