@@ -38,6 +38,7 @@ const MONITOR_CASE := Color("14181f")
 const LED_RED := Color("ff5c5c")
 const LED_GREEN := Color("57e389")
 const OFFICE_PROP_DIR := "res://assets/office/props/"
+const THRESHOLD := Color("454d5f")
 
 const ROOM_COLORS := {
 	"openspace": Color("222735"), "corridor": Color("2e3444"),
@@ -54,8 +55,14 @@ const OFFICE_PROP_H := {
 	"file_cabinet": 0.75, "water_cooler": 1.05,
 }
 
-const DOOR_ART := {
-	"server": "door_server.png", "stair": "door_stair.png", "": "door_office.png",
+## Door leaves tint to their card color so a locked doorway reads at a
+## glance; the label word mirrors the HUD icons.
+const LOCK_TINT := {
+	"white": Color(1.35, 1.35, 1.45), "yellow": Color(1.5, 1.3, 0.6),
+	"orange": Color(1.55, 1.0, 0.5), "black": Color(0.42, 0.42, 0.52),
+}
+const CARD_WORDS := {
+	"white": "БЕЛАЯ", "yellow": "ЖЁЛТАЯ", "orange": "ОРАНЖЕВАЯ", "black": "ЧЁРНАЯ",
 }
 
 const STAIR_STEPS := 36
@@ -66,7 +73,7 @@ var _office_tex: Dictionary = {}
 var _level: Dictionary
 var _fixtures: Dictionary = {}
 var _monitors: Array = []
-var _door_leds: Array = []
+var _door_labels: Array = []
 var _floor_containers: Array = []
 var _owner: Node3D = self
 var _office := false
@@ -230,18 +237,45 @@ func remove_monitor(x: float, y: float, w: float, h: float, floor_index := 0) ->
 			return
 
 
-## Card LEDs on one floor's doors go green (the master card).
+## The matching card opened its doors on one floor: the leaf drops to the
+## floor (an open passage), the LED greens up and stays as the marker of
+## the open doorway, and the red label never shows again.
 func set_unlocked_floor(floor_index: int, lock: String) -> void:
-	for led in _door_leds:
-		if String(led.lock) == lock and int(led.floor) == floor_index:
-			_set_led(led, LED_GREEN)
+	for pair in _fixtures.values():
+		if int(pair.get("floor", -1)) != floor_index:
+			continue
+		if String(pair.get("lock", "")) != lock:
+			continue
+		_open_leaf(pair)
+	for label in _door_labels:
+		if int(label.floor) == floor_index and String(label.lock) == lock:
+			label.open = true
+			(label.node as Label3D).visible = false
 
 
-## Card LEDs everywhere go green (the stair card opens every stairwell door).
+## Card colors are unique per floor, so unlocking a color everywhere hits
+## exactly one floor — the one whose doors it opens.
 func set_unlocked_everywhere(lock: String) -> void:
-	for led in _door_leds:
-		if String(led.lock) == lock:
-			_set_led(led, LED_GREEN)
+	for pair in _fixtures.values():
+		if String(pair.get("lock", "")) != lock:
+			continue
+		_open_leaf(pair)
+	for label in _door_labels:
+		if String(label.lock) == lock:
+			label.open = true
+			(label.node as Label3D).visible = false
+
+
+func _open_leaf(pair: Dictionary) -> void:
+	var box_node: MeshInstance3D = pair.get("box")
+	if box_node != null:
+		box_node.visible = false
+	var top: MeshInstance3D = pair["top"]
+	top.position.y = 0.03
+	var led: Dictionary = pair.get("led", {})
+	if not led.is_empty():
+		(led.node as MeshInstance3D).visible = true
+		_set_led(led, LED_GREEN)
 
 
 func _set_led(led: Dictionary, color: Color) -> void:
@@ -251,8 +285,9 @@ func _set_led(led: Dictionary, color: Color) -> void:
 
 
 ## Restore every dynamic visual: fixture art and boxes, monitor screens,
-## door LEDs. The sim rebuilds fresh geometry on restart — the world must
-## match, or doors stay visually broken while their hitboxes are back.
+## door LEDs, the locked-door labels. The sim rebuilds fresh geometry on
+## restart — the world must match, or open doorways keep their gone leaves
+## while their hitboxes are back.
 func reset_dynamic() -> void:
 	for pair in _fixtures.values():
 		if pair.get("broken") != null:
@@ -264,10 +299,14 @@ func reset_dynamic() -> void:
 			top.position.y = WALL_H + 0.012
 		else:
 			top.visible = true
+			top.position.y = WALL_H + 0.012
 		var led: Dictionary = pair.get("led", {})
 		if not led.is_empty():
 			(led.node as MeshInstance3D).visible = true
 			_set_led(led, LED_RED)
+	for label in _door_labels:
+		label.open = false
+		(label.node as Label3D).visible = false
 	for monitor in _monitors:
 		monitor.alive = bool(monitor.start_alive)
 		(monitor.screen as MeshInstance3D).material_override = monitor.glow if bool(monitor.alive) \
@@ -563,47 +602,102 @@ func _partitions(partitions: Array) -> void:
 
 func _build_office_fixtures(level: Dictionary, floor_index: int) -> void:
 	for door in level.doors:
-		var x := float(door[0])
-		var y := float(door[1])
-		var w := float(door[2])
-		var h := float(door[3])
+		var rect := Rect2(float(door[0]), float(door[1]), float(door[2]), float(door[3]))
 		var lock := String(door[4]) if door.size() > 4 else ""
-		# An optional art tag overrides the lock-based panel choice (the
-		# start floor's stair door is unlocked but must still read as one).
-		var art := String(door[5]) if door.size() > 5 else ""
-		_office_fixture(Rect2(x, y, w, h), floor_index, "door", lock, art)
+		if lock == "":
+			# A free doorway is a plain passage: a light floor strip marks
+			# it so a gap in the wall reads as a doorway, not a hole.
+			_door_threshold(rect)
+			continue
+		_office_door(rect, floor_index, lock)
 	for glass in level.glass:
 		_office_fixture(Rect2(float(glass[0]), float(glass[1]), float(glass[2]), float(glass[3])),
 			floor_index, "glass", "", "")
 
 
-func _office_fixture(rect: Rect2, floor_index: int, kind: String, lock: String, art := "") -> void:
+## A light floor strip in a free doorway.
+func _door_threshold(rect: Rect2) -> void:
+	var node := _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
+		Vector3((rect.position.x + rect.size.x * 0.5) / PPU, FLOOR_Y + 0.01,
+			(rect.position.y + rect.size.y * 0.5) / PPU), null)
+	node.material_override.albedo_color = THRESHOLD
+
+
+## A card-locked door: a solid leaf tinted to its card color, a red LED and
+## a persistent label naming the color. The matching card turns it into an
+## open passage (set_unlocked_everywhere).
+func _office_door(rect: Rect2, floor_index: int, lock: String) -> void:
 	var cx := (rect.position.x + rect.size.x * 0.5) / PPU
 	var cz := (rect.position.y + rect.size.y * 0.5) / PPU
-	var box_node: MeshInstance3D = null
-	var top: MeshInstance3D
-	var m: StandardMaterial3D
-	if kind == "door":
-		var file: String = DOOR_ART.get(art, "") if art != "" else DOOR_ART.get(lock, "door_office.png")
-		box_node = box(Vector3(rect.size.x / PPU, WALL_H, rect.size.y / PPU), OFFICE_WALL,
-			Vector3(cx, WALL_H * 0.5, cz))
-		top = _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
-			Vector3(cx, WALL_H + 0.012, cz), office_texture(file))
-		m = top.material_override
-	else:
-		# Glass: a floating see-through pane, no box — the sim lets vision
-		# through it and so does the render.
-		top = _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
-			Vector3(cx, WALL_H + 0.012, cz), null)
-		m = top.material_override
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.albedo_color = Color("9fdcea", 0.4)
-	var led: Dictionary = {}
-	if kind == "door" and lock != "":
-		led = _door_led(rect, cx, cz)
+	var box_node := box(Vector3(rect.size.x / PPU, WALL_H, rect.size.y / PPU), OFFICE_WALL,
+		Vector3(cx, WALL_H * 0.5, cz))
+	var top := _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
+		Vector3(cx, WALL_H + 0.012, cz), office_texture("door_office.png"))
+	var m := top.material_override
+	m.albedo_color = LOCK_TINT.get(lock, Color.WHITE)
+	var led := _door_led(rect, cx, cz)
 	_fixtures[_fixture_key(floor_index, rect.position.x, rect.position.y, rect.size.x, rect.size.y)] = {
 		"mat": m, "top": top, "box": box_node, "intact": m.albedo_texture, "broken": null,
-		"led": led, "lock": lock,
+		"led": led, "lock": lock, "floor": floor_index,
+	}
+	_door_labels.append(_door_label(rect, floor_index, lock))
+
+
+## A locked door explains itself in the world: a persistent red label above
+## the leaf naming the card color. No timer, no pulse — the alpha follows
+## the player's distance (see update_door_labels), and it draws over every
+## sprite, so the character can never cover it.
+func _door_label(rect: Rect2, floor_index: int, lock: String) -> Dictionary:
+	var node := Label3D.new()
+	node.text = "НУЖНА %s КЛЮЧ-КАРТА" % String(CARD_WORDS.get(lock, lock))
+	node.font_size = 64
+	node.pixel_size = 0.016
+	node.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	node.no_depth_test = true
+	node.render_priority = 30
+	node.outline_size = 10
+	node.modulate = Color("ff5c5c", 0.0)
+	node.outline_modulate = Color("201018", 0.0)
+	var center := Vector2(rect.position.x + rect.size.x * 0.5,
+		rect.position.y + rect.size.y * 0.5)
+	node.position = Vector3(center.x / PPU, WALL_H + 0.5, center.y / PPU)
+	_owner.add_child(node)
+	return {"node": node, "center": center, "floor": floor_index, "lock": lock,
+		"mod": Color("ff5c5c"), "out": Color("201018"), "open": false}
+
+
+## Distance alpha for the locked-door labels of the active floor: invisible
+## beyond ~320 px, fully bright up close. Locked doors only — an opened
+## doorway stays silent.
+func update_door_labels(player: Vector2, floor_index: int) -> void:
+	for label in _door_labels:
+		var node: Label3D = label.node
+		if bool(label.open) or int(label.floor) != floor_index:
+			node.visible = false
+			continue
+		var alpha := clampf(1.0 - (player.distance_to(label.center) - 80.0) / 240.0, 0.0, 1.0)
+		node.visible = alpha > 0.01
+		var mod: Color = label.mod
+		mod.a = alpha
+		node.modulate = mod
+		var out: Color = label.out
+		out.a = alpha
+		node.outline_modulate = out
+
+
+## Glass: a floating see-through pane, no box — the sim lets vision through
+## it and so does the render.
+func _office_fixture(rect: Rect2, floor_index: int, kind: String, lock: String, _art := "") -> void:
+	var cx := (rect.position.x + rect.size.x * 0.5) / PPU
+	var cz := (rect.position.y + rect.size.y * 0.5) / PPU
+	var top := _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
+		Vector3(cx, WALL_H + 0.012, cz), null)
+	var m := top.material_override
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color("9fdcea", 0.4)
+	_fixtures[_fixture_key(floor_index, rect.position.x, rect.position.y, rect.size.x, rect.size.y)] = {
+		"mat": m, "top": top, "box": null, "intact": m.albedo_texture, "broken": null,
+		"led": {}, "lock": "", "floor": floor_index,
 	}
 
 

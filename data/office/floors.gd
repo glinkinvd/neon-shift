@@ -4,26 +4,30 @@ extends RefCounted
 # building plan arrives. The floor honors the access rules:
 #   - every room opens ONLY into the corridor (no room-to-room doors);
 #   - the stairwell shaft sits in the openspace's north-east corner and its
-#     door opens straight into the hall, so the stairs are reachable from
-#     the spawn; on other floors that door is card-locked.
+#     doorway is OPEN on every floor: you can always reach the stairs and
+#     every landing, only the rooms behind colored cards are gated.
+# Cards follow the aikido ladder — one color per floor, black (the main
+# server on the top floor) drops from the floor-3 boss:
+#   floor 1 = orange, floor 2 = yellow, floor 3 = white, floor 4 = black.
 # The photo of the real plan will only replace these arrays — the schema stays.
 #
 # Schema additions over data/test_level.gd:
 #   rooms      [kind, x, y, w, h, name?]  kind: openspace | corridor | office |
 #                                         meeting | toilet | kitchen | server | stair
 #   partitions [x, y, w, h]               low plywood walls (rendered short)
-#   doors      [x, y, w, h, lock?, art?]  lock: "" free, "floor" master card,
-#                                         "server" server card, "stair" stair card
+#   doors      [x, y, w, h, lock?]        lock: "" = a free doorway (a plain
+#                                         passage) or a card color
+#                                         ("white"|"yellow"|"orange"|"black")
 #   monitors   [x, y, w, h, role?]        subagent spawners (rect = desk
 #                                         footprint, role "" = dead screen)
-#   cards      [x, y, kind]               kind: "master" | "stair"
+#   cards      [x, y, kind]               kind: a card color
 #   saves      [x, y]                     save-point markers (visual for now)
 #   stairs     [x, y, w, h]               the shaft footprint on this floor
 
 
 static func floor_data(index: int) -> Dictionary:
 	var start_floor := index == 2
-	var stair_lock := "" if start_floor else "stair"
+	var room_lock: String = ["orange", "yellow", "white", "black"][index]
 	var floor_name := "Этаж %d" % (index + 1)
 	if start_floor:
 		floor_name = "Этаж 3 — Опенспейс"
@@ -46,7 +50,8 @@ static func floor_data(index: int) -> Dictionary:
 		"start": [140, 760] if start_floor else [-400, -400],
 		"walls": [
 			[0, 0, 1440, 20], [0, 800, 1440, 20], [0, 0, 20, 820], [1420, 0, 20, 820],
-			# The shaft cell: west wall and the south band with the stair door.
+			# The shaft cell: west wall and the south band with the open
+			# stairway doorway (x600..660).
 			[540, 20, 20, 280],
 			[560, 300, 40, 20], [660, 300, 60, 20],
 			# Corridor west wall with the openspace opening (y480..560).
@@ -64,13 +69,13 @@ static func floor_data(index: int) -> Dictionary:
 			[50, 352, 300, 14], [370, 352, 180, 14],
 		],
 		"doors": [
-			[600, 300, 60, 20, stair_lock, "stair"],
-			[860, 50, 20, 80, "floor"],
-			[860, 210, 20, 80, ""],
-			[860, 360, 20, 60, "floor"],
-			[860, 500, 20, 70, "server"],
-			[860, 610, 20, 50, ""],
-			[860, 710, 20, 50, ""],
+			[600, 300, 60, 20],
+			[860, 50, 20, 80, room_lock],
+			[860, 210, 20, 80],
+			[860, 360, 20, 60, room_lock],
+			[860, 500, 20, 70, room_lock],
+			[860, 610, 20, 50],
+			[860, 710, 20, 50],
 		],
 		"glass": [
 			[860, 420, 20, 30],
@@ -92,27 +97,28 @@ static func floor_data(index: int) -> Dictionary:
 			# The hero's desk: the vibecoding monitor (dead screen, no spawner).
 			["desk", 80, 640, 96, 48],
 			["chair", 130, 700, 24, 24],
-			# СВ-1
-			["desk", 900, 60, 96, 48], ["desk", 1060, 60, 96, 48],
+			# СВ-1: desks pulled east of the door line — the doorway needs a
+			# body-width slot behind it, not a desk jammed into the opening.
+			["desk", 940, 60, 96, 48], ["desk", 1080, 60, 96, 48],
 			["file_cabinet", 1300, 40, 40, 40], ["plant", 1390, 110, 32, 32],
-			# СВ-2
-			["desk", 900, 220, 96, 48], ["desk", 1060, 220, 96, 48],
+			# СВ-2: same pull-back from the door.
+			["desk", 940, 220, 96, 48], ["desk", 1080, 220, 96, 48],
 			["copier", 1290, 260, 64, 44], ["plant", 1380, 290, 32, 32],
-			# Переговорка
+			# Переговорка: plant dropped below the door band.
 			["meeting_table", 1080, 380, 72, 44],
 			["chair", 1050, 350, 24, 24], ["chair", 1150, 350, 24, 24],
 			["chair", 1050, 430, 24, 24], ["chair", 1150, 430, 24, 24],
-			["water_cooler", 1390, 350, 28, 28], ["plant", 890, 410, 32, 32],
-			# Серверная
-			["server_rack", 900, 490, 56, 48], ["server_rack", 1000, 490, 56, 48],
-			["server_rack", 1100, 490, 56, 48],
-			# Туалеты
-			["wc_stall", 900, 620, 40, 52], ["wc_stall", 960, 620, 40, 52],
-			# Кухня
+			["water_cooler", 1390, 350, 28, 28], ["plant", 890, 418, 32, 32],
+			# Серверная: racks clear of the door approach.
+			["server_rack", 940, 490, 56, 48], ["server_rack", 1040, 490, 56, 48],
+			["server_rack", 1140, 490, 56, 48],
+			# Туалеты: stalls clear of the doorway.
+			["wc_stall", 960, 620, 40, 52], ["wc_stall", 1020, 620, 40, 52],
+			# Кухня: plant out of the doorway, the card on open floor.
 			["kitchen_counter", 900, 750, 96, 40], ["kitchen_counter", 1010, 750, 96, 40],
 			["fridge", 1300, 720, 48, 52],
 			["meeting_table", 1180, 720, 72, 44],
-			["water_cooler", 1390, 720, 28, 28], ["plant", 890, 720, 32, 32],
+			["water_cooler", 1390, 720, 28, 28], ["plant", 1356, 760, 32, 32],
 		],
 		"monitors": [
 			# A monitor's sim rect is its desk footprint: a shot into the
@@ -121,8 +127,8 @@ static func floor_data(index: int) -> Dictionary:
 			[60, 280, 96, 48, "patrol"],
 			[220, 400, 96, 48, "shooter"],
 			[380, 280, 96, 48, "patrol"],
-			[900, 60, 96, 48, "shooter"],    # СВ-1
-			[1060, 220, 96, 48, "patrol"],   # СВ-2
+			[940, 60, 96, 48, "shooter"],    # СВ-1
+			[1080, 220, 96, 48, "patrol"],   # СВ-2
 			[1080, 380, 72, 44, "patrol"],   # переговорка
 		],
 		"lights": [
@@ -138,14 +144,18 @@ static func floor_data(index: int) -> Dictionary:
 			[1150, 560, "boss", 3.14],
 		],
 		"supplies": [
-			[1300, 120], [920, 290], [1100, 730], [1360, 780],
-		],
-		"cards": [
-			[1280, 735, "master"],
+			[1300, 120], [920, 290], [1140, 770], [1360, 780],
 		],
 		"saves": [
 			[960, 720],
 		],
 		"stairs": [560, 20, 160, 280],
 	}
+	# The floor's own card lies in its FREE zone (kitchen) — reachable with
+	# no cards at all; the top floor has none (black drops from the floor-3
+	# boss).
+	if index < 3:
+		level["cards"] = [[1140, 725, ["orange", "yellow", "white"][index]]]
+	if index == 2:
+		level["boss_card"] = "black"
 	return level

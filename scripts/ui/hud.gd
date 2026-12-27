@@ -18,14 +18,17 @@ const IDLE_TINT := Color(0.5, 0.53, 0.6, 0.55)
 const WEAPON_FILES := {
 	"glock": "w_glock.png", "mossberg": "w_mossberg.png", "p90": "w_p90.png",
 }
+## The aikido ladder, lowest rank first: icons stay gray until picked.
+const CARD_ORDER := ["white", "yellow", "orange", "black"]
+const CARD_ICON := Vector2(36, 24)
 const CURSOR_SIZE := 32
 const CURSOR_COLOR := Color("f34e91")
 
-var _score: Label
 var _tokens: Label
 var _floor_label: Label
-var _card_master: Label
-var _card_stair: Label
+var _room_label: Label
+var _card_icons: Array[TextureRect] = []
+var _card_cache: Dictionary = {}
 var _ammo: Label
 var _weapon_name: Label
 var _last_weapon := ""
@@ -54,14 +57,13 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 	_build_weapon_block(root)
-	_build_score(root)
+	_build_wallet(root)
 	_build_floor(root)
 	_build_notice(root)
 	_build_hint(root)
 
 
-## Floor indicator top-centre + the two card states under the score: the
-## floor pass (the kitchen master card) and the stair card.
+## Floor indicator top-centre with the current room under it.
 func _build_floor(root: Control) -> void:
 	_floor_label = ThemeLib.sans_label("ЭТАЖ 3", 16, Color(1, 1, 1, 0.8))
 	_floor_label.name = "Floor"
@@ -70,19 +72,63 @@ func _build_floor(root: Control) -> void:
 	_floor_label.offset_top = 16
 	_floor_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_floor_label)
-	var box := _score.get_parent() as VBoxContainer
+	_room_label = ThemeLib.sans_label("", 12, ThemeLib.COLORS["dim"])
+	_room_label.name = "Room"
+	_room_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_room_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_room_label.offset_top = 38
+	_room_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_room_label)
+
+
+## The card texture in both states: gray (desaturated) until the card is
+## picked, full color after. Built once per state and cached.
+func _card_texture(kind: String, taken: bool) -> Texture2D:
+	var key := "%s_%s" % [kind, "on" if taken else "off"]
+	if _card_cache.has(key):
+		return _card_cache[key]
+	var source := load("res://assets/office/props/keycard_%s.png" % kind) as Texture2D
+	if taken or source == null:
+		_card_cache[key] = source
+		return source
+	var image := source.get_image()
+	image.adjust_bcs(1.0, 1.0, 0.0)
+	var gray := ImageTexture.create_from_image(image)
+	_card_cache[key] = gray
+	return gray
+
+
+## Top-right block: the token counter (the currency of the run) with the
+## four card icons under it.
+func _build_wallet(root: Control) -> void:
+	var box := VBoxContainer.new()
+	box.name = "WalletBox"
+	box.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	box.offset_left = -280
+	box.offset_right = -22
+	box.offset_top = 14
+	box.add_theme_constant_override("separation", 6)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(box)
+	_tokens = ThemeLib.sans_label("ТОКЕНЫ 000", 26, ThemeLib.COLORS["amber"])
+	_tokens.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	box.add_child(_tokens)
 	var cards := HBoxContainer.new()
 	cards.name = "Cards"
 	cards.alignment = BoxContainer.ALIGNMENT_END
-	cards.add_theme_constant_override("separation", 10)
+	cards.add_theme_constant_override("separation", 8)
 	cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(cards)
-	_card_master = ThemeLib.sans_label("ПРОПУСК", 13, ThemeLib.COLORS["dim"])
-	_card_master.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cards.add_child(_card_master)
-	_card_stair = ThemeLib.sans_label("ДОСТУП", 13, ThemeLib.COLORS["dim"])
-	_card_stair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cards.add_child(_card_stair)
+	for kind in CARD_ORDER:
+		var icon := TextureRect.new()
+		icon.name = "Card_%s" % kind
+		icon.custom_minimum_size = CARD_ICON
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture = _card_texture(kind, false)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cards.add_child(icon)
+		_card_icons.append(icon)
 
 
 func _slot_style(selected: bool) -> StyleBoxFlat:
@@ -202,27 +248,6 @@ func _build_weapon_block(root: Control) -> void:
 	bar.add_child(_reload_fill)
 
 
-func _build_score(root: Control) -> void:
-	var box := VBoxContainer.new()
-	box.name = "ScoreBox"
-	box.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	box.offset_left = -280
-	box.offset_right = -22
-	box.offset_top = 14
-	box.add_theme_constant_override("separation", 2)
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(box)
-	var caption := ThemeLib.sans_label("СЧЁТ", 12, ThemeLib.COLORS["dim"])
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	box.add_child(caption)
-	_score = ThemeLib.sans_label("000000", 26, Color.WHITE)
-	_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	box.add_child(_score)
-	_tokens = ThemeLib.sans_label("ТОКЕНЫ 000", 15, ThemeLib.COLORS["amber"])
-	_tokens.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	box.add_child(_tokens)
-
-
 func _build_notice(root: Control) -> void:
 	_notice = ThemeLib.sans_label("", 16, ThemeLib.COLORS["amber"])
 	_notice.name = "Notice"
@@ -285,15 +310,17 @@ func _crosshair_texture() -> ImageTexture:
 
 func update_state(state: Dictionary) -> void:
 	var mode := int(state.get("mode", 0))
-	_score.text = "%06d" % int(state.get("score", 0))
 	var floor_number := int(state.get("floor", 0))
 	if floor_number > 0:
 		_floor_label.text = "ЭТАЖ %d" % floor_number
+	var room := String(state.get("room", ""))
+	_room_label.text = room
+	_room_label.visible = room != ""
 	var cards: Dictionary = state.get("cards", {})
-	_card_master.add_theme_color_override("font_color",
-		ThemeLib.COLORS["amber"] if bool(cards.get("master", false)) else ThemeLib.COLORS["dim"])
-	_card_stair.add_theme_color_override("font_color",
-		Color("59f7d2") if bool(cards.get("stair", false)) else ThemeLib.COLORS["dim"])
+	for slot in _card_icons.size():
+		_card_icons[slot].texture = _card_texture(String(CARD_ORDER[slot]),
+			bool(cards.get(String(CARD_ORDER[slot]), false)))
+	_tokens.text = "ТОКЕНЫ %03d" % int(state.get("tokens", 0))
 	# Slots follow the OWNED-weapon order: the shotgun is slot 1, purchases
 	# take the next slots, and slots that do not exist yet are not drawn.
 	var owned: Array = state.get("owned", ["mossberg"])
@@ -301,7 +328,6 @@ func update_state(state: Dictionary) -> void:
 	var selected_slot := owned.find(weapon)
 	if selected_slot < 0:
 		selected_slot = 0
-	_tokens.text = "ТОКЕНЫ %03d" % int(state.get("tokens", 0))
 	if weapon != _last_weapon:
 		if _last_weapon != "":
 			_weapon_name.text = str(Weapons.NAMES.get(weapon, weapon))

@@ -13,7 +13,9 @@ const WorldBuilder := preload("res://scripts/render/world3d.gd")
 func _initialize() -> void:
 	var level: Dictionary = LevelData.LEVEL
 	var failures := 0
-	var count: int = level.doors.size() + level.glass.size()
+	# The sim models only breakable fixtures — card-locked doors and glass.
+	# A free doorway is a plain passage: no fixture, nothing to break.
+	var count: int = GeometryLib.new(level).fixtures.size()
 	for index in count:
 		var fresh := GeometryLib.new(level)
 		var incremental := GeometryLib.new(level)

@@ -604,11 +604,11 @@ def build_food():
     return img
 
 
-def _card(stripe):
+def _card(body, stripe):
     img = canvas(18, 12)
-    rect(img, 0, 0, 18, 12, CARD)
-    rim_br(img, 0, 0, 18, 12, shade(CARD, 0.7), 1)
-    rect(img, 0, 3, 18, 3, stripe)                # color stripe
+    rect(img, 0, 0, 18, 12, body)
+    rim_br(img, 0, 0, 18, 12, shade(body, 0.7), 1)
+    rect(img, 0, 3, 18, 3, stripe)                # rank stripe
     px(img, 1, 3, shade(stripe, 1.15))
     rect(img, 3, 8, 4, 3, PAPER)                  # chip
     px(img, 4, 9, shade(PAPER, 0.8))
@@ -625,12 +625,29 @@ def _card(stripe):
     return img
 
 
-def build_keycard():
-    return _card(AMBER)
+# The aikido ladder: one key-card color per floor, white (start) to black
+# (the main server on the top floor). The stripe is a darker tone of the
+# same hue; the chip stays paper so it reads on every body color.
+CARD_WHITE = "#d8dbe0"
+CARD_YELLOW = "#e3c93f"
+CARD_ORANGE = "#d98a3a"
+CARD_BLACK = "#26262c"
 
 
-def build_staircard():
-    return _card(CYAN)
+def build_keycard_white():
+    return _card(CARD_WHITE, shade(CARD_WHITE, 0.55))
+
+
+def build_keycard_yellow():
+    return _card(CARD_YELLOW, shade(CARD_YELLOW, 0.72))
+
+
+def build_keycard_orange():
+    return _card(CARD_ORANGE, shade(CARD_ORANGE, 0.72))
+
+
+def build_keycard_black():
+    return _card(CARD_BLACK, shade(CARD_BLACK, 2.6))
 
 
 def build_save_point():
@@ -727,8 +744,10 @@ SPECS = [
     ("ammo", 18, 14, build_ammo),
     ("medkit", 16, 14, build_medkit),
     ("food", 16, 16, build_food),
-    ("keycard", 18, 12, build_keycard),
-    ("staircard", 18, 12, build_staircard),
+    ("keycard_white", 18, 12, build_keycard_white),
+    ("keycard_yellow", 18, 12, build_keycard_yellow),
+    ("keycard_orange", 18, 12, build_keycard_orange),
+    ("keycard_black", 18, 12, build_keycard_black),
     ("save_point", 28, 28, build_save_point),
     ("door_office", 96, 32, build_door_office),
     ("door_server", 96, 32, build_door_server),

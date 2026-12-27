@@ -1,10 +1,10 @@
 extends SceneTree
 
 # Office campaign regression: stairwell floor switching (up and down, no
-# loading), the kitchen master card unlocking doors, monitor spawners gated
-# to their room, shooting a monitor dead, the boss damage soak dropping the
-# stair card (which unlocks every stairwell door), and the full-campaign
-# restart.
+# loading), the white kitchen card unlocking the floor's doors, monitor
+# spawners gated to their room, shooting a monitor dead, the boss damage
+# soak dropping the black card (which unlocks the main server on floor 4),
+# and the full-campaign restart.
 
 const Campaign := preload("res://scripts/sim/campaign.gd")
 const CampaignData := preload("res://data/office/campaign.gd")
@@ -128,22 +128,22 @@ func _initialize() -> void:
 		failures += 1
 	session.set_local_input(Vector2.ZERO, 0.0, false)
 
-	# 4) The kitchen master card unlocks this floor's locked doors.
-	session.player.position = Vector2(1280, 735)
+	# 4) The white kitchen card opens this floor's locked doors.
+	session.player.position = Vector2(1140, 725)
 	for i in 90:
 		session.advance(DT)
-	if not session.master_taken:
-		print("OFFICE FAIL: master card not picked up")
+	if not session.cards.has("white"):
+		print("OFFICE FAIL: white card not picked up")
 		failures += 1
-	var unlocked_floor := false
+	var unlocked_office := false
 	var unlocked_server := false
 	for fixture in session.geometry.fixtures:
 		var rect: Rect2 = fixture.rect
-		if rect.position == Vector2(860, 360) and bool(fixture.unlocked):
-			unlocked_floor = true
-		if rect.position == Vector2(860, 500) and bool(fixture.unlocked):
+		if rect.position == Vector2(860, 360) and bool(fixture.broken):
+			unlocked_office = true
+		if rect.position == Vector2(860, 500) and bool(fixture.broken):
 			unlocked_server = true
-	if not unlocked_floor:
+	if not unlocked_office:
 		print("OFFICE FAIL: office door lock not cleared")
 		failures += 1
 	if not unlocked_server:
@@ -151,10 +151,10 @@ func _initialize() -> void:
 		failures += 1
 
 	# 5) Shoot the СВ-1 monitor (its rect is the desk footprint) — the room
-	# is unlocked by the master card by now.
+	# is unlocked by the white card by now.
 	var guards_before: int = session.guards.size()
 	session.player.position = Vector2(1000, 140)
-	var target: Variant = _find_monitor(session, Vector2(900, 60))
+	var target: Variant = _find_monitor(session, Vector2(940, 60))
 	if target == null:
 		print("OFFICE FAIL: SE monitor missing")
 		failures += 1
@@ -185,8 +185,8 @@ func _initialize() -> void:
 	session.set_local_input(Vector2.ZERO, 0.0, false)
 	session.advance(DT)
 
-	# 7) The boss soaks five hits, falls on the sixth and drops the stair
-	# card, which unlocks every stairwell door in the building.
+	# 7) The boss soaks five hits, falls on the sixth and drops the black
+	# card, which unlocks the main server's doors on floor 4.
 	var boss: Dictionary = {}
 	for guard in session.guards:
 		if String(guard.get("role", "")) == "boss":
@@ -205,37 +205,30 @@ func _initialize() -> void:
 		if not boss.fallen:
 			print("OFFICE FAIL: boss did not fall on the killing hit")
 			failures += 1
-		# The stair card drops as a pickup at the boss — walk over to it.
+		# The black card drops as a pickup at the boss — walk over to it.
 		session.player.position = boss.position
 		for i in 40:
 			session.advance(DT)
-		if not session.stair_taken:
-			print("OFFICE FAIL: stair card not registered")
+		if not session.cards.has("black"):
+			print("OFFICE FAIL: black card not registered")
 			failures += 1
 		if session.wallet <= 0:
 			print("OFFICE FAIL: wallet empty after the boss")
 			failures += 1
-		var stair_unlocked := true
-		for floor_match in session.floors:
-			# Floors whose stair door is free (the start floor) have no
-			# stair lock at all — nothing to unlock there.
-			var has_lock := false
-			var ok := false
-			for fixture in floor_match.geometry.fixtures:
-				if String(fixture.get("lock", "")) == "stair":
-					has_lock = true
-					if bool(fixture.unlocked):
-						ok = true
-			if has_lock and not ok:
-				stair_unlocked = false
-		if not stair_unlocked:
-			print("OFFICE FAIL: stair doors not unlocked on every floor")
+		var black_unlocked := false
+		for fixture in session.floors[3].geometry.fixtures:
+			# The black locks live on floor 4 even though the card was
+			# picked up on floor 3 — the campaign broadcasts the unlock.
+			if String(fixture.get("lock", "")) == "black" and bool(fixture.broken):
+				black_unlocked = true
+		if not black_unlocked:
+			print("OFFICE FAIL: floor-4 black locks not unlocked")
 			failures += 1
 
 	# 8) A fall restarts the whole campaign.
 	session.submit_action(Campaign.Action.RESTART)
 	session.advance(DT)
-	if session.active != 2 or session.stair_taken:
+	if session.active != 2 or not session.cards.is_empty():
 		print("OFFICE FAIL: restart did not reset the campaign")
 		failures += 1
 

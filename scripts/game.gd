@@ -170,6 +170,8 @@ func _physics_process(delta: float) -> void:
 	if spent > 4000:
 		marks += " effects=%d" % spent
 		t = Time.get_ticks_usec()
+	# Locked-door labels brighten as the player walks up to them.
+	world.update_door_labels(sim.player.position, sim.floor_number - 1)
 	hud.update_state(_hud_state())
 	overlays.sync_state(_overlay_state())
 	spent = Time.get_ticks_usec() - t
@@ -355,8 +357,10 @@ func _consume_events() -> void:
 				_notice = "ЭТАЖ %d · %s" % [int(event.floor), str(event.get("name", ""))]
 				_notice_left = 2.6
 				world.set_active_floor(sim.floor_number - 1)
-			"unlock_all":
-				world.set_unlocked_everywhere(String(event.get("lock", "")))
+			"card":
+				# Card colors are unique per floor, so greening the lock on
+				# every floor hits exactly the floor whose doors it opens.
+				world.set_unlocked_everywhere(String(event.get("kind", "")))
 			"campaign_reset":
 				world.reset_dynamic()
 				world.set_active_floor(sim.floor_number - 1)
@@ -456,10 +460,10 @@ func _hud_state() -> Dictionary:
 		"reserve": stock.reserve,
 		"reloading": sim.player.reload_left > 0.0,
 		"reload_progress": 1.0 - sim.player.reload_left / spec.reload if sim.player.reload_left > 0.0 else 0.0,
-		"score": sim.score,
 		"notice": _notice if _notice_left > 0.0 else "",
 		"floor": sim.floor_number,
-		"cards": {"master": sim.master_taken, "stair": sim.stair_taken},
+		"room": sim.room_name,
+		"cards": sim.cards,
 		"tokens": sim.wallet,
 		"owned": sim.player.owned,
 	}

@@ -39,8 +39,12 @@ func _init(level: Dictionary) -> void:
 		_walls.append(rectangle(box))
 	for box in level.doors:
 		var lock := String(box[4]) if box.size() > 4 else ""
-		fixtures.append({"rect": rectangle(box), "kind": "door", "health": 2, "broken": false,
-			"lock": lock, "unlocked": false})
+		# A free doorway is a plain passage: no fixture, nothing to open or
+		# break — the body and the sight line just go through.
+		if lock == "":
+			continue
+		fixtures.append({"rect": rectangle(box), "kind": "door", "health": 2,
+			"broken": false, "lock": lock})
 	for box in level.glass:
 		fixtures.append({"rect": rectangle(box), "kind": "glass", "health": 1, "broken": false})
 	for prop in level.props:
@@ -168,33 +172,37 @@ func break_fixture(rect: Rect2, force: bool) -> bool:
 	for fixture in fixtures:
 		if fixture.broken or fixture.rect != rect:
 			continue
-		# Card-locked doors are immune until their lock is cleared.
-		if String(fixture.get("lock", "")) != "" and not bool(fixture.get("unlocked", false)):
+		# Card-locked doors never break: the matching card is the only key.
+		if String(fixture.get("lock", "")) != "":
 			return false
 		if not force:
 			fixture.health -= 1
 			if fixture.health > 0:
 				return false
 		fixture.broken = true
-		_rebuild_region(rect)
-		# Cached flow fields are still valid routes (they just avoid the
-		# new hole), so instead of dropping them all — which made every
-		# guard rebuild a full BFS in the same frame — park them in a
-		# pending set that refreshes a few per frame (see begin_frame).
-		for root in _flows.keys():
-			_pending[root] = _flows[root]
-		_flows.clear()
+		_after_breach(rect)
 		return true
 	return false
 
 
-## Clears a card lock on every intact fixture carrying it. The sim calls this
-## when the player picks the matching card; the world reads `unlocked` for
-## its door LED visuals.
+## Shared post-breach work: rebuild the region's nav cells and park every
+## cached flow field for a staggered refresh (a full drop here made every
+## guard rebuild a BFS in the same frame — see begin_frame).
+func _after_breach(rect: Rect2) -> void:
+	_rebuild_region(rect)
+	for root in _flows.keys():
+		_pending[root] = _flows[root]
+	_flows.clear()
+
+
+## The matching card opens every intact fixture carrying the lock right
+## away: the leaf goes away, the passage and the sight line open (the world
+## hides the leaf and greens the LED).
 func unlock(lock_id: String) -> void:
 	for fixture in fixtures:
 		if String(fixture.get("lock", "")) == lock_id and not fixture.broken:
-			fixture.unlocked = true
+			fixture.broken = true
+			_after_breach(fixture.rect)
 
 
 ## Called once per sim frame; bounds how many stale flow fields refresh

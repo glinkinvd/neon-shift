@@ -6,8 +6,8 @@ extends RefCounted
 ## The stairwell shaft is shared space with identical geometry on every
 ## floor: the player's height follows the projection of their position onto
 ## the square-spiral ring, and crossing the ring seam switches the active
-## floor. The seam sits right at the stair door, so stepping off the stairs
-## puts you on the new floor's landing next to its (card-locked) door.
+## floor. Every landing doorway is open — the shaft is always walkable;
+## the colored cards gate the rooms.
 ##
 ## Exposes the Match interface as a facade so game.gd, actors and effects
 ## keep working unchanged.
@@ -24,12 +24,12 @@ var data: Dictionary
 var floors: Array = []
 var active := 0
 var pitch := 3.2
-var stair_taken := false
+
+## Cards taken so far, by color: the global campaign state the HUD reads
+## (a card picked on any floor stays taken).
+var cards := {}
 
 var wallet := 0
-
-var master_taken: bool:
-	get: return _m().master_taken
 
 var _events: Array = []
 var _ring_rect := Rect2()
@@ -216,6 +216,9 @@ var floor_y: float:
 var floor_number: int:
 	get: return active + 1
 
+var room_name: String:
+	get: return _m().room_name_at(_m().player.position)
+
 
 func set_local_input(direction: Vector2, aim: float, fire_held: bool) -> void:
 	_m().set_local_input(direction, aim, fire_held)
@@ -232,7 +235,7 @@ func submit_action(action: int, aim := 0.0) -> void:
 
 func _rebuild() -> void:
 	active = int(data.get("start_floor", 0))
-	stair_taken = false
+	cards.clear()
 	wallet = 0
 	floors.clear()
 	for level in data.floors:
@@ -256,19 +259,20 @@ func tension() -> String:
 	return _m().tension()
 
 
-## Drains the active floor's events; the stair card unlocks the stairwell
-## doors on every floor at once (free backtracking, per the design).
+## Drains the active floor's events. A card unlocks its color on EVERY
+## floor: colors are unique per floor, and the black card is picked up on
+## floor 3 while its locks live on floor 4.
 func _collect_events() -> void:
 	for event in _m().drain_events():
 		if event.type == "token":
 			# The wallet lives here: it survives floor switches and dies
 			# only with the full campaign restart.
 			wallet += int(event.get("value", 0))
-		if event.type == "card" and String(event.get("kind", "")) == "stair":
-			stair_taken = true
+		if event.type == "card":
+			var kind := String(event.get("kind", ""))
+			cards[kind] = true
 			for floor_match in floors:
-				floor_match.geometry.unlock("stair")
-			_events.append({"type": "unlock_all", "lock": "stair"})
+				floor_match.geometry.unlock(kind)
 		_events.append(event)
 
 

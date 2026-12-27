@@ -83,7 +83,13 @@ var pickups: Array[Dictionary] = []
 var events: Array = []
 var rooms: Array[Dictionary] = []
 var monitors: Array[Dictionary] = []
-var master_taken := false
+var cards_taken := {}
+
+## The aikido ladder: each card color has its floor, its door locks, its
+## pickup art and its label word.
+const CARD_WORDS := {
+	"white": "БЕЛАЯ", "yellow": "ЖЁЛТАЯ", "orange": "ОРАНЖЕВАЯ", "black": "ЧЁРНАЯ",
+}
 
 var _level: Dictionary
 var _bump_at := -10.0
@@ -523,9 +529,13 @@ func _knock_out(guard: Dictionary, angle: float, heavy: bool) -> void:
 	if room_index >= 0 and room_index < rooms.size():
 		rooms[room_index]["spawned_alive"] = maxi(0, int(rooms[room_index]["spawned_alive"]) - 1)
 	if String(guard.get("role", "")) == "boss":
-		pickups.append({"position": guard.position, "kind": "stair"})
-		_emit({"type": "notice", "message": "КАРТА ЛЕСТНИЦЫ · СОСЕДНИЕ ЭТАЖИ ОТКРЫТЫ"})
-		_emit({"type": "sound", "name": "card"})
+		var boss_card := String(_level.get("boss_card", ""))
+		if boss_card != "":
+			# The floor-3 server boss carries the black card: the key to
+			# the main server on the top floor.
+			pickups.append({"position": guard.position, "kind": boss_card})
+			_emit({"type": "notice", "message": "%s КЛЮЧ-КАРТА · ГЛАВНАЯ СЕРВЕРНАЯ" % CARD_WORDS[boss_card]})
+			_emit({"type": "sound", "name": "card"})
 
 
 func _damage_player(angle: float, _heavy: bool) -> void:
@@ -1077,8 +1087,9 @@ func _spawn_tokens(center: Vector2, count: int, value: int) -> void:
 		pickups.append({"position": at, "kind": "token", "value": value})
 
 
-## Walking into a door opens it (free or card-unlocked); a locked one thuds
-## and reminds about the card.
+## Door fixtures are only the card-locked ones now: free doorways are plain
+## passages and a card turns its door into one. Pressing a locked door
+## thuds — the world label above it explains the color.
 func _player_doors() -> void:
 	for fixture in geometry.fixtures:
 		if fixture.broken or String(fixture.kind) != "door":
@@ -1086,40 +1097,28 @@ func _player_doors() -> void:
 		var rect: Rect2 = fixture.rect
 		if not Geometry.circle_hits(player.position, Geometry.RADIUS + 2.0, rect):
 			continue
-		if String(fixture.get("lock", "")) != "" and not bool(fixture.get("unlocked", false)):
-			if clock - _bump_at > BUMP_NOTICE_COOLDOWN:
-				_bump_at = clock
-				# The door explains itself in the world: a red label pops up
-				# right above it (the effects pool renders it).
-				_emit({"type": "door_locked", "x": rect.position.x, "y": rect.position.y,
-					"w": rect.size.x, "h": rect.size.y,
-					"stair": String(fixture.get("lock", "")) == "stair"})
-				_emit({"type": "sound", "name": "empty"})
-			return
-		_hit_fixture(fixture, player.angle, true, true)
+		if clock - _bump_at > BUMP_NOTICE_COOLDOWN:
+			_bump_at = clock
+			_emit({"type": "door_locked", "x": rect.position.x, "y": rect.position.y,
+				"w": rect.size.x, "h": rect.size.y})
+			_emit({"type": "sound", "name": "empty"})
 		return
 
 
-## Card pickups: the kitchen master card clears this floor's door locks and
-## the server lock; the stair card is broadcast by the campaign to every
-## stairwell door in the building. Both announce themselves with a float
-## label over the hero.
+## Card pickups: the card unlocks every door carrying its color. Colors are
+## unique per floor (the aikido ladder), so unlocking the color on this
+## floor's geometry is enough here — the campaign broadcasts it to every
+## floor anyway, because the black card is picked up on floor 3 but opens
+## the main server on floor 4.
 func _take_card(kind: String) -> void:
-	if kind == "master":
-		master_taken = true
-		geometry.unlock("floor")
-		geometry.unlock("server")
-		_emit({"type": "card", "kind": "master"})
-		_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
-			"text": "ПРОПУСК ЭТАЖА"})
-		_emit({"type": "notice", "message": "ПРОПУСК ЭТАЖА · ДВЕРИ ОТКРЫТЫ"})
-		_emit({"type": "sound", "name": "card"})
-	elif kind == "stair":
-		_emit({"type": "card", "kind": "stair"})
-		_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
-			"text": "КЛЮЧ-КАРТА ДОСТУПА"})
-		_emit({"type": "notice", "message": "КЛЮЧ-КАРТА · СОСЕДНИЕ ЭТАЖИ ОТКРЫТЫ"})
-		_emit({"type": "sound", "name": "card"})
+	if not CARD_WORDS.has(kind) or cards_taken.has(kind):
+		return
+	cards_taken[kind] = true
+	geometry.unlock(kind)
+	_emit({"type": "card", "kind": kind})
+	_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
+		"text": "%s КЛЮЧ-КАРТА" % CARD_WORDS[kind]})
+	_emit({"type": "sound", "name": "card"})
 
 
 func _room_of_rect(rect: Rect2) -> int:
@@ -1135,6 +1134,25 @@ func _room_at(position: Vector2) -> int:
 		if (rooms[index]["rect"] as Rect2).has_point(position):
 			return index
 	return -1
+
+
+## The Russian label of the room at a spot — the HUD shows it under the
+## floor number. Named rooms (СВ-1, Серверная...) use their name; unnamed
+## ones fall back to their kind's word.
+const ROOM_WORDS := {
+	"openspace": "ОПЕНСПЕЙС", "corridor": "КОРИДОР", "kitchen": "КУХНЯ",
+	"toilet": "ТУАЛЕТ", "stair": "ЛЕСТНИЦА", "server": "СЕРВЕРНАЯ",
+	"office": "КАБИНЕТ", "meeting": "ПЕРЕГОВОРКА",
+}
+func room_name_at(position: Vector2) -> String:
+	var room_index := _room_at(position)
+	if room_index < 0:
+		return ""
+	var room: Dictionary = rooms[room_index]
+	var name := String(room["name"])
+	if name != "":
+		return name.to_upper()
+	return String(ROOM_WORDS.get(String(room["kind"]), ""))
 
 
 ## Music tension for the current spot: rooms with live threats hum with the
