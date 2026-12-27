@@ -117,7 +117,8 @@ func _load() -> void:
 			"weapon": role.weapon, "charge": 0.0, "recoil": 0.0, "index": index,
 			"cooldown": 0.0, "stunned": 0.0, "memory": 0.0, "reaction": 0.0,
 			"last_known": null, "dodge": 1.0 if index % 2 else -1.0,
-			"stuck": 0.0, "last": Geometry.point(spawn), "last_dist": -1.0,
+			"anchor": Geometry.point(spawn), "anchor_age": 0.0,
+			"side": 1.0 if index % 2 else -1.0,
 			"patrol_step": 0, "patrol_wait": 0.4 + index % 3 * 0.32,
 			"patrol_point": null, "patrol_heading": null,
 			"cover": null, "cover_time": 0.0, "burst_left": 0, "burst_delay": 0.0,
@@ -715,17 +716,17 @@ func _open_for_guard(guard: Dictionary, target: Vector2) -> void:
 func _follow(guard: Dictionary, target: Variant, delta: float, speed: float) -> void:
 	if target == null or guard.position.distance_to(target) < 3.0:
 		return
-	# Anti-stuck, measured as progress: a guard pinned against a wall
-	# vertex still MOVES (it slides back and forth), so raw motion is not
-	# the signal — closing the distance to the target is. After 0.4 s of
-	# no approach, sidestep perpendicular until progress resumes.
-	var dist: float = guard.position.distance_to(target)
-	if guard.last_dist >= 0.0 and dist > guard.last_dist - 0.5:
-		guard.stuck += delta
-	else:
-		guard.stuck = 0.0
-	guard.last_dist = dist
-	if guard.stuck > 0.4 and dist > 20.0:
+	# Anti-stuck, measured against an anchor: a guard pinned on a wall
+	# vertex either stands still or circles it, so it barely leaves the
+	# anchor — while every legitimate route (patrol, a cover run, a slide
+	# along a wall) covers 30+ px per second and keeps the anchor fresh.
+	# Measuring progress toward the target instead was wrong: real
+	# detours also leave the distance flat and dragged guards sideways.
+	guard.anchor_age += delta
+	if guard.position.distance_to(guard.anchor) > 16.0:
+		guard.anchor = guard.position
+		guard.anchor_age = 0.0
+	elif guard.anchor_age > 1.0 and guard.position.distance_to(target) > 20.0:
 		_sidestep(guard, target as Vector2, delta, speed)
 		return
 	if geometry.can_walk_direct(guard.position, target):
@@ -761,21 +762,22 @@ func _follow(guard: Dictionary, target: Variant, delta: float, speed: float) -> 
 		_walk(guard, waypoint, delta, speed)
 
 
-## Slide around a corner: walk perpendicular to the blocked heading,
-## choosing the side whose neighbour cell is open; fall back to the
-## guard's own cell centre when both sides are pinched.
+## Slide around a corner: walk perpendicular to the blocked heading. The
+## side is picked once per jam and only flips when it is actually
+## blocked — re-testing the open cell every frame made guards twitch
+## left and right at a corner forever.
 func _sidestep(guard: Dictionary, target: Vector2, delta: float, speed: float) -> void:
 	var dir: Vector2 = target - guard.position
 	if dir == Vector2.ZERO:
 		return
 	var perp := Vector2(dir.y, -dir.x).normalized()
-	var side := 1.0
-	if not geometry.open_cells[geometry.cell_at(guard.position + perp * Geometry.CELL)]:
-		side = -1.0
-	var slide: Vector2 = guard.position + perp * side * Geometry.CELL
+	if not geometry.open_cells[geometry.cell_at(guard.position + perp * guard.side * Geometry.CELL)]:
+		guard.side = -guard.side
+	var slide: Vector2 = guard.position + perp * guard.side * Geometry.CELL
 	if geometry.can_walk_direct(guard.position, slide):
 		_walk(guard, slide, delta, speed)
 	else:
+		guard.side = -guard.side
 		_walk(guard, geometry.cell_point(geometry.cell_at(guard.position)), delta, speed)
 
 
