@@ -41,13 +41,14 @@ func _initialize() -> void:
 	var parts := key.split("_")
 	world.remove_fixture(float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]))
 	var pair: Dictionary = world._fixtures[key]
-	if not (pair["broken"] as Sprite3D).visible:
-		print("RESET FAIL: fixture did not break visually")
+	var mat: StandardMaterial3D = pair["mat"]
+	if mat.albedo_texture != pair["broken"]:
+		print("RESET FAIL: fixture did not switch to broken art")
 		quit(1)
 		return
 	world.set_exit_open(true)
 	world.reset_dynamic()
-	if not (pair["intact"] as Sprite3D).visible or (pair["broken"] as Sprite3D).visible:
+	if mat.albedo_texture != pair["intact"]:
 		print("RESET FAIL: fixture not restored")
 		quit(1)
 		return

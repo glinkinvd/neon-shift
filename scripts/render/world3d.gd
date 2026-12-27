@@ -41,7 +41,7 @@ var _warmup_done := false
 ## first render lands ~0.8 s after launch.
 func _start_warmup() -> void:
 	for pair in _fixtures.values():
-		(pair["broken"] as Sprite3D).visible = true
+		(pair["mat"] as StandardMaterial3D).albedo_texture = pair["broken"]
 	var open: Sprite3D = _exit_sprites.get("open", null)
 	if open != null:
 		open.visible = true
@@ -54,7 +54,7 @@ func _process(_delta: float) -> void:
 			return
 		_warmup_done = true
 		for pair in _fixtures.values():
-			(pair["broken"] as Sprite3D).visible = false
+			(pair["mat"] as StandardMaterial3D).albedo_texture = pair["intact"]
 		var open: Sprite3D = _exit_sprites.get("open", null)
 		if open != null:
 			open.visible = false
@@ -105,8 +105,7 @@ func remove_fixture(x: float, y: float, w: float, h: float) -> void:
 	var pair: Dictionary = _fixtures.get(_fixture_key(x, y, w, h), {})
 	if pair.is_empty():
 		return
-	pair.intact.visible = false
-	pair.broken.visible = true
+	(pair["mat"] as StandardMaterial3D).albedo_texture = pair["broken"]
 
 
 func set_exit_open(open: bool) -> void:
@@ -123,8 +122,7 @@ func set_exit_open(open: bool) -> void:
 ## back (reported after a ЗАНОВО from the death screen).
 func reset_dynamic() -> void:
 	for pair in _fixtures.values():
-		(pair["intact"] as Sprite3D).visible = true
-		(pair["broken"] as Sprite3D).visible = false
+		(pair["mat"] as StandardMaterial3D).albedo_texture = pair["intact"]
 	set_exit_open(false)
 
 
@@ -245,18 +243,47 @@ func _build_fixtures() -> void:
 		var pair: Dictionary = by_id[id]
 		if not pair.has("intact") or not pair.has("broken"):
 			continue
-		var intact := sprites.make_flat(pair.intact.file, 2)
-		var broken := sprites.make_flat(pair.broken.file, 2)
 		var rect: Array = pair.intact.rect
-		var center := Vector3(rect[0] / PPU + rect[2] / PPU * 0.5, FIXTURE_Y, rect[1] / PPU + rect[3] / PPU * 0.5)
-		intact.position = center
-		broken.position = center
-		broken.visible = false
-		add_child(intact)
-		add_child(broken)
-		_register_flat(intact, pair.intact.ph)
-		_register_flat(broken, pair.broken.ph)
-		_fixtures[_fixture_key(rect[0], rect[1], rect[2], rect[3])] = {"intact": intact, "broken": broken}
+		var x := float(rect[0])
+		var y := float(rect[1])
+		var w := float(rect[2])
+		var h := float(rect[3])
+		var cx := (x + w * 0.5) / PPU
+		var cz := (y + h * 0.5) / PPU
+		var glass: bool = String(pair.intact.get("kind", "door")) == "glass"
+		# Doors are solid wall segments: a dark box with the panel art on
+		# top. Glass is a floating see-through pane — the sim lets vision
+		# through it, and the art's alpha keeps the floor visible. The top
+		# face spans the sprite canvas (pw/ph), which may overhang the sim
+		# rect exactly like the original flat sprite did.
+		if not glass:
+			box(Vector3(w / PPU, WALL_H, h / PPU), WALL_COLOR, Vector3(cx, WALL_H * 0.5, cz))
+		var top := _fixture_top(
+			Vector2(float(pair.intact.pw) / PPU, float(pair.intact.ph) / PPU),
+			Vector3(cx, WALL_H + 0.012, cz), String(pair.intact.file), glass)
+		_fixtures[_fixture_key(rect[0], rect[1], rect[2], rect[3])] = {
+			"mat": top.material_override,
+			"intact": sprites.texture(String(pair.intact.file)),
+			"broken": sprites.texture(String(pair.broken.file)),
+		}
+
+
+func _fixture_top(size: Vector2, pos: Vector3, file: String, glass: bool) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := PlaneMesh.new()
+	mesh.size = size
+	node.mesh = mesh
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = sprites.texture(file)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	m.roughness = 1.0
+	if glass:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	node.material_override = m
+	node.position = pos
+	add_child(node)
+	return node
 
 
 ## Per-kind volume heights, world units. The perspective camera leans
