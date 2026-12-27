@@ -75,8 +75,12 @@ func _build_floor(root: Control) -> void:
 	_room_label = ThemeLib.sans_label("", 12, ThemeLib.COLORS["dim"])
 	_room_label.name = "Room"
 	_room_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_room_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	# Full-width strip: the text is centered by alignment, so any room name
+	# stays under the floor number (a centered-anchor label built with empty
+	# text grows rightward from the screen center instead).
+	_room_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_room_label.offset_top = 38
+	_room_label.offset_bottom = 58
 	_room_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_room_label)
 
