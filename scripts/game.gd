@@ -20,6 +20,9 @@ const PPU := 16.0
 const RENDER_SHRINK := 2
 const CAMERA_HEIGHT := 31.875
 const CAMERA_FOLLOW := 14.0
+const SIDE_OFFSET := Vector3(-9.0, 5.5, 0.0)
+const SIDE_LOOK_AT := Vector3(0.0, 1.0, 0.0)
+const SIDE_FOV := 55.0
 const SHAKE_DECAY := 30.0
 
 enum Mode { READY, PLAY, PAUSE, DEAD, DONE }
@@ -30,6 +33,8 @@ var world: Node3D
 var actors: Node3D
 var effects: Node3D
 var camera: Camera3D
+var camera_side: Camera3D
+var side_view := false
 var hud: CanvasLayer
 var overlays: CanvasLayer
 var sound: Node
@@ -41,6 +46,8 @@ var _shake := 0.0
 var _notice := ""
 var _notice_left := 0.0
 var _was_playing := false
+var _side_center := Vector3.ZERO
+var _last_aim := -PI / 2.0
 
 
 func _ready() -> void:
@@ -90,6 +97,11 @@ func _build_viewport() -> void:
 	camera.rotation_degrees = Vector3(-90, 0, 0)
 	camera.current = true
 	_viewport.add_child(camera)
+	camera_side = Camera3D.new()
+	camera_side.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera_side.fov = SIDE_FOV
+	camera_side.current = false
+	_viewport.add_child(camera_side)
 	_snap_camera()
 
 
@@ -121,6 +133,12 @@ func freeze_world() -> bool:
 func _handle_actions() -> void:
 	if Input.is_action_just_pressed("fullscreen"):
 		_apply_fullscreen(not _read_fullscreen())
+	if Input.is_action_just_pressed("camera_view"):
+		side_view = not side_view
+		camera.current = not side_view
+		camera_side.current = side_view
+		_notice = "ВИД: СБОКУ" if side_view else "ВИД: СВЕРХУ"
+		_notice_left = 2.0
 	if Input.is_action_just_pressed("pause"):
 		_toggle_pause()
 		return
@@ -146,13 +164,18 @@ func _push_input() -> void:
 
 
 func _aim_angle() -> float:
+	if side_view:
+		return _last_aim
 	var view_size := Vector2(_viewport.size)
 	var local := _container.get_local_mouse_position() / float(RENDER_SHRINK)
 	var pixels_per_view := camera.size * PPU / view_size.y
 	var center := _camera_center_px()
 	var world := center + (local - view_size * 0.5) * pixels_per_view
 	var target: Vector2 = sim.player.position
-	return (world - target).angle() if world != target else sim.player.angle
+	if world == target:
+		return _last_aim
+	_last_aim = (world - target).angle()
+	return _last_aim
 
 
 func _camera_center_px() -> Vector2:
@@ -177,6 +200,16 @@ func _follow_camera(delta: float) -> void:
 		jitter = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
 	var position := (next + jitter) / PPU
 	camera.position = Vector3(position.x, 20.0, position.y)
+	_follow_side_camera(delta, Vector3(jitter.x, 0.0, jitter.y))
+
+
+func _follow_side_camera(delta: float, jitter: Vector3) -> void:
+	var player: Vector2 = sim.player.position
+	var target := Vector3(player.x / PPU, 0.0, player.y / PPU)
+	var weight := 1.0 - exp(-delta * CAMERA_FOLLOW)
+	_side_center = _side_center.lerp(target, weight)
+	camera_side.position = _side_center + SIDE_OFFSET + jitter
+	camera_side.look_at(_side_center + SIDE_LOOK_AT)
 
 
 func _snap_camera() -> void:
@@ -189,6 +222,9 @@ func _snap_camera() -> void:
 	target.x = clampf(target.x, minf(half.x, bounds.x - half.x), maxf(half.x, bounds.x - half.x))
 	target.y = clampf(target.y, minf(half.y, bounds.y - half.y), maxf(half.y, bounds.y - half.y))
 	camera.position = Vector3(target.x / PPU, 20.0, target.y / PPU)
+	_side_center = Vector3(sim.player.position.x / PPU, 0.0, sim.player.position.y / PPU)
+	camera_side.position = _side_center + SIDE_OFFSET
+	camera_side.look_at(_side_center + SIDE_LOOK_AT)
 
 
 func _consume_events() -> void:
