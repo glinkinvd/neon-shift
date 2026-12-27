@@ -7,8 +7,9 @@ extends Node
 signal exit_to_menu
 
 const Sim := preload("res://scripts/sim/match.gd")
+const CampaignSim := preload("res://scripts/sim/campaign.gd")
+const CampaignData := preload("res://data/office/campaign.gd")
 const Weapons := preload("res://scripts/weapons.gd")
-const LevelData := preload("res://data/test_level.gd")
 const WorldBuilder := preload("res://scripts/render/world3d.gd")
 const Actors := preload("res://scripts/render/actors.gd")
 const Effects := preload("res://scripts/render/effects.gd")
@@ -31,7 +32,7 @@ const SHAKE_DECAY := 30.0
 enum Mode { READY, PLAY, PAUSE, DEAD, DONE }
 
 var sim: RefCounted
-var level: Dictionary
+var campaign: Dictionary
 var world: Node3D
 var actors: Node3D
 var effects: Node3D
@@ -62,12 +63,12 @@ var _last_aim := -PI / 2.0
 
 
 func _ready() -> void:
-	level = LevelData.LEVEL
-	sim = Sim.new(level)
+	campaign = CampaignData.build()
+	sim = CampaignSim.new(campaign)
 	_build_viewport()
 	world = WorldBuilder.new()
 	_viewport.add_child(world)
-	world.build(level)
+	world.build_campaign(campaign)
 	actors = Actors.new()
 	_viewport.add_child(actors)
 	actors.setup(sim, world)
@@ -182,6 +183,7 @@ func _sync_sound_phase() -> void:
 	if phase != _sound_phase:
 		_sound_phase = phase
 		sound.set_phase(phase)
+	sound.set_tension(sim.tension() if sim.has_method("tension") else "action")
 
 
 func freeze_world() -> bool:
@@ -269,7 +271,7 @@ func _camera_center_px() -> Vector2:
 func _follow_camera(delta: float) -> void:
 	var view_size := Vector2(_viewport.size)
 	var half := Vector2(CAMERA_HEIGHT * view_size.x / view_size.y, CAMERA_HEIGHT) * 0.5 * PPU
-	var bounds: Vector2 = Vector2(level.size[0], level.size[1])
+	var bounds: Vector2 = Vector2(sim.level.size[0], sim.level.size[1])
 	var target: Vector2 = sim.player.position
 	var lo := half - Vector2.ZERO
 	var hi := bounds - half
@@ -283,7 +285,9 @@ func _follow_camera(delta: float) -> void:
 	if _shake > 0.05:
 		jitter = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
 	var position := (next + jitter) / PPU
-	camera.position = Vector3(position.x, _top_dist, position.y)
+	# The camera rides at the player's height: on the floor plane, or partway
+	# up the stairwell ring while climbing — no cuts, no loading.
+	camera.position = Vector3(position.x, _top_dist + sim.player_world_z(), position.y)
 	_follow_side_camera(delta, Vector3(jitter.x, 0.0, jitter.y))
 
 
@@ -292,8 +296,9 @@ func _follow_side_camera(delta: float, jitter: Vector3) -> void:
 	var target := Vector3(player.x / PPU, 0.0, player.y / PPU)
 	var weight := 1.0 - exp(-delta * CAMERA_FOLLOW)
 	_side_center = _side_center.lerp(target, weight)
-	camera_side.position = _side_center + SIDE_OFFSET + jitter
-	camera_side.look_at(_side_center + SIDE_LOOK_AT)
+	var lift := Vector3(0.0, sim.floor_y, 0.0)
+	camera_side.position = _side_center + SIDE_OFFSET + lift + jitter
+	camera_side.look_at(_side_center + SIDE_LOOK_AT + lift)
 
 
 func _snap_camera() -> void:
@@ -301,14 +306,15 @@ func _snap_camera() -> void:
 		return
 	var view_size := Vector2(_viewport.size)
 	var half := Vector2(CAMERA_HEIGHT * view_size.x / view_size.y, CAMERA_HEIGHT) * 0.5 * PPU
-	var bounds: Vector2 = Vector2(level.size[0], level.size[1])
+	var bounds: Vector2 = Vector2(sim.level.size[0], sim.level.size[1])
 	var target: Vector2 = sim.player.position
 	target.x = clampf(target.x, minf(half.x, bounds.x - half.x), maxf(half.x, bounds.x - half.x))
 	target.y = clampf(target.y, minf(half.y, bounds.y - half.y), maxf(half.y, bounds.y - half.y))
-	camera.position = Vector3(target.x / PPU, _top_dist, target.y / PPU)
+	camera.position = Vector3(target.x / PPU, _top_dist + sim.player_world_z(), target.y / PPU)
 	_side_center = Vector3(sim.player.position.x / PPU, 0.0, sim.player.position.y / PPU)
-	camera_side.position = _side_center + SIDE_OFFSET
-	camera_side.look_at(_side_center + SIDE_LOOK_AT)
+	var lift := Vector3(0.0, sim.floor_y, 0.0)
+	camera_side.position = _side_center + SIDE_OFFSET + lift
+	camera_side.look_at(_side_center + SIDE_LOOK_AT + lift)
 
 
 func _consume_events() -> void:
@@ -325,6 +331,19 @@ func _consume_events() -> void:
 			"notice":
 				_notice = event.message
 				_notice_left = 2.4
+			"monitor_broken":
+				world.remove_monitor(float(event.x), float(event.y), float(event.w),
+					float(event.h), sim.floor_number - 1)
+			"floor_changed":
+				_notice = "ЭТАЖ %d · %s" % [int(event.floor), str(event.get("name", ""))]
+				_notice_left = 2.6
+				world.set_active_floor(sim.floor_number - 1)
+			"unlock_all":
+				world.set_unlocked_everywhere(String(event.get("lock", "")))
+			"campaign_reset":
+				world.reset_dynamic()
+				world.set_active_floor(sim.floor_number - 1)
+				_snap_camera()
 		effects.handle_event(event)
 		if event.has("sound") and event.type != "fire":
 			sound.effect(event.sound)
@@ -423,6 +442,8 @@ func _hud_state() -> Dictionary:
 		"reload_progress": 1.0 - sim.player.reload_left / spec.reload if sim.player.reload_left > 0.0 else 0.0,
 		"score": sim.score,
 		"notice": _notice if _notice_left > 0.0 else "",
+		"floor": sim.floor_number,
+		"cards": {"master": sim.master_taken, "stair": sim.stair_taken},
 	}
 
 
@@ -430,5 +451,5 @@ func _overlay_state() -> Dictionary:
 	return {
 		"mode": sim.mode,
 		"score": sim.score,
-		"stage_name": level.name,
+		"stage_name": sim.level_name,
 	}

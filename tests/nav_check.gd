@@ -39,7 +39,8 @@ func _initialize() -> void:
 	world.build(level)
 	var key: String = world._fixtures.keys()[0]
 	var parts := key.split("_")
-	world.remove_fixture(float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]))
+	world.remove_fixture(float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]),
+		int(parts[0]))
 	var pair: Dictionary = world._fixtures[key]
 	var mat: StandardMaterial3D = pair["mat"]
 	if mat.albedo_texture != pair["broken"]:

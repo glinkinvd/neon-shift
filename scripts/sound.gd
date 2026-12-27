@@ -14,12 +14,15 @@ const FADE_RATE := 4.0           # crossfade lerp speed; ~0.8 s to settle
 const BLIP_COOLDOWN := 0.05      # min gap between same-name blips
 const SFX_DB := -4.0
 const DB_COMBAT := -8.0          # combat loop, in-game
+const DB_CALM_INGAME := -12.0    # calm loop, corridors / cleared rooms
 const DB_CALM_PAUSE := -16.0     # calm loop, paused
 const DB_CALM_MENU := -14.0      # calm loop, ready / dead / done
 const DB_SILENT := -60.0
 
 const MUSIC_COMBAT_PATH := "res://assets/audio/music_combat.ogg"
 const MUSIC_CALM_PATH := "res://assets/audio/music_calm.ogg"
+const MUSIC_COMBAT_OFFICE := "res://assets/audio/office_action.wav"
+const MUSIC_CALM_OFFICE := "res://assets/audio/office_calm.wav"
 
 const GUN_PATHS := {
 	"glock": "res://assets/audio/gun_glock.wav",
@@ -59,11 +62,16 @@ const BLIPS := {
 	"hit": [300.0, 200.0, 0.08, false, 0.28, 20.0],    # impacts, frequent
 	"fail": [440.0, 170.0, 0.25, false, 0.38, 8.0],    # player down, falling
 	"pickup": [780.0, 1240.0, 0.10, false, 0.30, 14.0],# ammo picked up
+	"unlock": [660.0, 990.0, 0.16, true, 0.30, 12.0],  # card lock released
+	"monitor": [900.0, 140.0, 0.22, false, 0.36, 10.0],# CRT pop / subagent spawn
+	"card": [880.0, 1320.0, 0.14, false, 0.32, 9.0],   # keycard picked up
+	"floor": [520.0, 780.0, 0.30, false, 0.30, 6.0],   # stairwell floor change
 }
 
 var enabled := false
 var in_game := false
 var _phase := "ready"
+var _tension := "action"
 var _combat: AudioStreamPlayer
 var _calm: AudioStreamPlayer
 var _pool: Array[AudioStreamPlayer] = []
@@ -78,8 +86,8 @@ var _started := false
 
 
 func _ready() -> void:
-	_combat = _music_player(MUSIC_COMBAT_PATH)
-	_calm = _music_player(MUSIC_CALM_PATH)
+	_combat = _music_player(MUSIC_COMBAT_PATH, MUSIC_COMBAT_OFFICE)
+	_calm = _music_player(MUSIC_CALM_PATH, MUSIC_CALM_OFFICE)
 	for i in POOL_SIZE:
 		var player := AudioStreamPlayer.new()
 		player.volume_db = SFX_DB
@@ -108,6 +116,12 @@ func toggle(value: bool) -> void:
 ## chase the PHASE_DB targets in _process(), so set_phase() only stores.
 func set_phase(phase: String) -> void:
 	_phase = phase
+
+
+## In-play tension from the sim: "action" drives the combat loop, "calm"
+## (corridors, cleared rooms) fades in the quiet loop.
+func set_tension(tension: String) -> void:
+	_tension = tension
 
 
 ## Plays the recorded gunshot for a weapon id ("glock" | "mossberg" | "p90").
@@ -142,9 +156,16 @@ func effect(name: String) -> void:
 func _process(delta: float) -> void:
 	if not enabled or _combat == null:
 		return
-	# Music crossfade: exponential chase of the current phase targets.
+	# Music crossfade: exponential chase of the current phase targets. While
+	# playing, the room tension picks the loop: combat in live offices, the
+	# calm pad in corridors and cleared rooms.
 	var phase := _phase if in_game else "ready"
-	var targets: Vector2 = PHASE_DB.get(phase, PHASE_DB["ready"])
+	var targets: Vector2
+	if phase == "play":
+		targets = Vector2(DB_COMBAT, DB_SILENT) if _tension == "action" \
+			else Vector2(DB_SILENT, DB_CALM_INGAME)
+	else:
+		targets = PHASE_DB.get(phase, PHASE_DB["ready"])
 	var weight := 1.0 - exp(-delta * FADE_RATE)
 	_combat_gain = lerpf(_combat_gain, db_to_linear(targets.x), weight)
 	_calm_gain = lerpf(_calm_gain, db_to_linear(targets.y), weight)
@@ -178,6 +199,7 @@ func _start_music() -> void:
 		_combat.play()
 	if _calm.stream != null:
 		_calm.play()
+	set_tension(_tension)
 
 
 func _stop_all() -> void:
@@ -194,14 +216,26 @@ func _stop_all() -> void:
 		player.stop()
 
 
-func _music_player(path: String) -> AudioStreamPlayer:
+## Prefers the synthesized office loops when present (tools/audio_gen), with
+## their WAV loop points set in code; falls back to the club OGG loops.
+func _music_player(fallback: String, office: String) -> AudioStreamPlayer:
 	var player := AudioStreamPlayer.new()
 	add_child(player)
-	var stream := load(path) as AudioStreamOggVorbis
+	var stream: AudioStream = null
+	if ResourceLoader.exists(office):
+		stream = load(office)
+		if stream is AudioStreamWAV:
+			var wav := stream as AudioStreamWAV
+			wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			wav.loop_begin = 0
+			wav.loop_end = wav.data.size() / 2
+	elif ResourceLoader.exists(fallback):
+		stream = load(fallback)
+		if stream is AudioStreamOggVorbis:
+			(stream as AudioStreamOggVorbis).loop = true
 	if stream == null:
-		push_warning("sound.gd: missing music import: %s" % path)
+		push_warning("sound.gd: missing music import: %s" % fallback)
 		return player
-	stream.loop = true
 	player.stream = stream
 	return player
 

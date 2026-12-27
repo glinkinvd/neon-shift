@@ -34,6 +34,7 @@ const BULLET_TRAIL := 10.0 / PPU  # ~0.63 units trail behind the core
 var sim: RefCounted
 var world: Node3D
 var _mats: Dictionary = {}
+var floor_y := 0.0
 var _bullets: Array = []
 var _shot_mats: Dictionary = {}
 var _quads: Array = []
@@ -99,12 +100,15 @@ func handle_event(event: Dictionary) -> void:
 			_on_pickup(event)
 		"float":
 			_on_float(event)
+		"monitor_broken":
+			_on_monitor_broken(event)
 
 
 func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
 	sim = sim_ref
 	if sim == null:
 		return
+	floor_y = float(sim.get("floor_y")) if sim.get("floor_y") != null else 0.0
 	if not _warmup_hidden:
 		# Warm-up: hold the representative nodes on screen until the real
 		# time window ends, then hand the pools over to normal play.
@@ -131,7 +135,7 @@ func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
 func _start_warmup() -> void:
 	if sim == null:
 		return
-	var base := _world_pos(sim.player.position, 0.6)
+	var base := _world_pos(sim.player.position, 0.6 + floor_y)
 	var bullet: MeshInstance3D = _bullets[0]["node"]
 	bullet.position = base
 	bullet.visible = true
@@ -278,7 +282,7 @@ func _sync_bullets() -> void:
 		var shot: Dictionary = shots[i]
 		var friendly: bool = shot.get("friendly", true)
 		node.visible = true
-		node.position = _world_pos(shot.position, BULLET_Y)
+		node.position = _world_pos(shot.position, floor_y + BULLET_Y)
 		node.rotation.y = -(shot.velocity as Vector2).angle()
 		node.material_override = _shot_mats["friendly" if friendly else "hostile"]
 		(bullet.trail as MeshInstance3D).material_override = \
@@ -434,7 +438,7 @@ func _on_fire(event: Dictionary) -> void:
 	var color: Color = spec.get("color", SPARK)
 	var angle: float = event.angle
 	var dir := _forward(angle)
-	var muzzle := _world_pos(Vector2(event.x, event.y), 0.95) + dir * (float(spec.muzzle) / PPU)
+	var muzzle := _world_pos(Vector2(event.x, event.y), floor_y + 0.95) + dir * (float(spec.muzzle) / PPU)
 	var quad: Dictionary = _grab(_quads)
 	quad.age = 0.0
 	var node: MeshInstance3D = quad.node
@@ -458,7 +462,7 @@ func _on_fire(event: Dictionary) -> void:
 
 
 func _on_impact(event: Dictionary) -> void:
-	var pos := _world_pos(Vector2(event.x, event.y), 0.9)
+	var pos := _world_pos(Vector2(event.x, event.y), floor_y + 0.9)
 	var burst: Dictionary = _grab(_sparks)
 	burst.age = 0.0
 	var node: CPUParticles3D = burst.node
@@ -477,7 +481,7 @@ func _on_impact(event: Dictionary) -> void:
 	var material: StandardMaterial3D = decal.node.mesh.material
 	material.albedo_color = Color(SCORCH.r, SCORCH.g, SCORCH.b, 0.55)
 	decal.alpha = 0.55
-	decal.node.position = _world_pos(Vector2(event.x, event.y), 0.02)
+	decal.node.position = _world_pos(Vector2(event.x, event.y), floor_y + 0.02)
 	decal.node.visible = true
 
 
@@ -489,13 +493,13 @@ func _on_guard_down(event: Dictionary) -> void:
 	var material: StandardMaterial3D = decal.node.mesh.material
 	material.albedo_color = Color(POOL_BLOOD.r, POOL_BLOOD.g, POOL_BLOOD.b, 0.8)
 	decal.alpha = 0.8
-	decal.node.position = _world_pos(Vector2(event.x, event.y), 0.02)
+	decal.node.position = _world_pos(Vector2(event.x, event.y), floor_y + 0.02)
 	decal.node.visible = true
 	_shake(2.5)
 
 
 func _on_player_down(event: Dictionary) -> void:
-	var pos := _world_pos(Vector2(event.x, event.y), 0.9)
+	var pos := _world_pos(Vector2(event.x, event.y), floor_y + 0.9)
 	for i in 2:
 		var burst: Dictionary = _grab(_sparks)
 		burst.age = 0.0
@@ -510,7 +514,7 @@ func _on_player_down(event: Dictionary) -> void:
 func _on_dash(event: Dictionary) -> void:
 	var angle: float = event.angle
 	var dir := _forward(angle)
-	var base := _world_pos(Vector2(event.x, event.y), 0.35)
+	var base := _world_pos(Vector2(event.x, event.y), floor_y + 0.35)
 	for offset in [0.0, -0.4, -0.8]:
 		var burst: Dictionary = _grab(_sparks)
 		burst.age = 0.0
@@ -522,10 +526,11 @@ func _on_dash(event: Dictionary) -> void:
 
 
 func _on_fixture_broken(event: Dictionary) -> void:
+	var floor_index := int(sim.get("floor_number")) - 1 if sim.get("floor_number") != null else 0
 	if world != null:
-		world.remove_fixture(event.x, event.y, event.w, event.h)
+		world.remove_fixture(event.x, event.y, event.w, event.h, floor_index)
 	var glass: bool = event.get("kind", "door") == "glass"
-	var base := _world_pos(Vector2(event.x + event.w * 0.5, event.y + event.h * 0.5), 1.1)
+	var base := _world_pos(Vector2(event.x + event.w * 0.5, event.y + event.h * 0.5), floor_y + 1.1)
 	for i in 12:
 		var shard: Dictionary = _grab(_shards)
 		shard.age = 0.0
@@ -551,7 +556,7 @@ func _on_pickup(event: Dictionary) -> void:
 	var ring: Dictionary = _grab(_rings)
 	ring.age = 0.0
 	var node: MeshInstance3D = ring.node
-	node.position = _world_pos(Vector2(event.x, event.y), 0.1)
+	node.position = _world_pos(Vector2(event.x, event.y), floor_y + 0.1)
 	node.scale = Vector3(0.4, 1.0, 0.4)
 	node.visible = true
 
@@ -561,10 +566,38 @@ func _on_float(event: Dictionary) -> void:
 	float_item.age = 0.0
 	var node: Label3D = float_item.node
 	node.text = str(event.text)
-	node.position = _world_pos(Vector2(event.x, event.y), 1.5)
+	node.position = _world_pos(Vector2(event.x, event.y), floor_y + 1.5)
 	float_item.base_y = node.position.y
 	node.modulate = LIME
 	node.visible = true
+
+
+## A monitor dies: cyan sparks, glassy shards, a small shake.
+func _on_monitor_broken(event: Dictionary) -> void:
+	var base := _world_pos(Vector2(event.x + event.w * 0.5, event.y + event.h * 0.5), floor_y + 0.95)
+	var burst: Dictionary = _grab(_sparks)
+	burst.age = 0.0
+	var burst_node: CPUParticles3D = burst.node
+	burst_node.color = Color("59f7d2")
+	burst_node.position = base
+	burst_node.restart()
+	burst_node.emitting = true
+	for i in 8:
+		var shard: Dictionary = _grab(_shards)
+		shard.age = 0.0
+		var node: MeshInstance3D = shard.node
+		node.scale = Vector3(0.08, 0.08, 0.03)
+		var material: StandardMaterial3D = node.material_override
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color(0.35, 0.97, 0.82, 0.85)
+		node.position = base + Vector3(randf_range(-0.2, 0.2), randf_range(-0.1, 0.2), randf_range(-0.2, 0.2))
+		node.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+		node.visible = true
+		shard.vel = Vector3(randf_range(-2.0, 2.0), randf_range(1.5, 3.5), randf_range(-2.0, 2.0))
+		shard.spin = Vector3(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0), randf_range(-6.0, 6.0))
+		shard.alpha = 0.85
+	_shake(2.0)
 
 
 func _grab(pool: Array) -> Dictionary:
@@ -635,8 +668,8 @@ func _update_casings(delta: float) -> void:
 		node.position += vel * delta
 		node.rotation.x += 9.0 * delta
 		node.rotation.z += 7.0 * delta
-		if node.position.y < FLOOR_Y and vel.y < 0.0:
-			node.position.y = FLOOR_Y
+		if node.position.y < floor_y + FLOOR_Y and vel.y < 0.0:
+			node.position.y = floor_y + FLOOR_Y
 			vel.y = -vel.y * 0.4
 			vel.x *= 0.7
 			vel.z *= 0.7
@@ -677,8 +710,8 @@ func _update_shards(delta: float) -> void:
 		shard.vel = vel
 		node.position += vel * delta
 		node.rotation += shard.spin * delta
-		if node.position.y < FLOOR_Y and vel.y < 0.0:
-			node.position.y = FLOOR_Y
+		if node.position.y < floor_y + FLOOR_Y and vel.y < 0.0:
+			node.position.y = floor_y + FLOOR_Y
 			vel.y = -vel.y * 0.4
 			vel.x *= 0.6
 			vel.z *= 0.6

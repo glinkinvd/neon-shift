@@ -31,6 +31,10 @@ const MELEE_RANGE := 22.0
 const MELEE_ARC := 0.8
 const INPUT_TIMEOUT := 0.5
 const MAX_EVENTS := 500
+const MONITOR_SCORE := 75
+const SPAWN_INTERVAL := 5.5
+const SPAWN_CAP := 3
+const BUMP_NOTICE_COOLDOWN := 1.2
 
 const STATE_PATROL := "Patrol"
 const STATE_INVESTIGATE := "Investigate"
@@ -50,6 +54,9 @@ const ROLES := {
 	"gunner": {"weapon": "p90", "range": 196.0, "speed": 80.0, "path_speed": 91.0,
 		"windup": 0.40, "recovery": 1.82, "speed_shot": 298.0, "spread": [0.0], "volley": 3,
 		"signal": Color("7ceaff")},
+	"boss": {"weapon": "p90", "range": 250.0, "speed": 78.0, "path_speed": 86.0,
+		"windup": 0.45, "recovery": 1.5, "speed_shot": 300.0, "spread": [0.0], "volley": 4,
+		"signal": Color("ff5c5c")},
 }
 
 var geometry: Geometry
@@ -74,8 +81,12 @@ var guards: Array[Dictionary] = []
 var shots: Array[Dictionary] = []
 var pickups: Array[Dictionary] = []
 var events: Array = []
+var rooms: Array[Dictionary] = []
+var monitors: Array[Dictionary] = []
+var master_taken := false
 
 var _level: Dictionary
+var _bump_at := -10.0
 var _pending := 0
 var _pending_aim := 0.0
 var _input_direction := Vector2.ZERO
@@ -90,7 +101,7 @@ var _shot_id := 0
 func _init(level: Dictionary) -> void:
 	_level = level
 	level_name = level.name
-	exit = Geometry.point(level.exit)
+	exit = Geometry.point(level.get("exit", [-99999.0, -99999.0]))
 	_load()
 
 
@@ -99,7 +110,9 @@ func _load() -> void:
 	player = {
 		"position": Geometry.point(_level.start), "angle": -PI / 2.0, "aim": -PI / 2.0,
 		"steps": 0.0, "step_angle": 0.0, "step_at": -10.0, "gait": 0.0, "fallen": false,
-		"weapon": "glock", "inventory": {}, "cooldown": 0.0, "reload_left": 0.0,
+		# The office campaign starts shotgun-only (the intro pulls it from the
+		# pocket); the other slots become purchases later.
+		"weapon": "mossberg", "inventory": {}, "cooldown": 0.0, "reload_left": 0.0,
 		"dash_left": 0.0, "dash_cd": 0.0, "strike_left": 0.0, "recoil": 0.0,
 	}
 	for id in Weapons.IDS:
@@ -122,6 +135,7 @@ func _load() -> void:
 			"patrol_step": 0, "patrol_wait": 0.4 + index % 3 * 0.32,
 			"patrol_point": null, "patrol_heading": null,
 			"cover": null, "cover_time": 0.0, "burst_left": 0, "burst_delay": 0.0,
+			"health": 6 if spawn[2] == "boss" else 1, "spawned_room": -1,
 		})
 		index += 1
 	remaining = guards.size()
@@ -131,7 +145,26 @@ func _load() -> void:
 	hit_stop = 0.0
 	pickups.clear()
 	for stash in _level.supplies:
-		pickups.append({"position": Geometry.point(stash), "count": 4})
+		pickups.append({"position": Geometry.point(stash), "count": 4, "kind": "supply"})
+	for card in _level.get("cards", []):
+		pickups.append({"position": Geometry.point(card), "kind": String(card[2])})
+	rooms.clear()
+	for entry in _level.get("rooms", []):
+		rooms.append({
+			"kind": String(entry[0]), "rect": Geometry.rectangle(entry, 1),
+			"name": String(entry[5]) if entry.size() > 5 else "", "spawned_alive": 0,
+		})
+	monitors.clear()
+	var monitor_index := 0
+	for entry in _level.get("monitors", []):
+		var monitor_role := String(entry[4]) if entry.size() > 4 else "patrol"
+		var monitor_rect := Geometry.rectangle(entry, 0)
+		monitors.append({
+			"rect": monitor_rect, "room": _room_of_rect(monitor_rect),
+			"role": monitor_role, "alive": monitor_role != "",
+			"left": 3.0 + monitor_index * 0.8,
+		})
+		monitor_index += 1
 	shots.clear()
 	events.clear()
 	cleared = false
@@ -217,10 +250,17 @@ func advance(delta: float) -> void:
 	_update_shots(delta)
 	if mode != Mode.PLAY:
 		return
+	_update_monitors(delta)
 	_update_pickups()
 	# Reaching the open exit clears the sector but does not end the
 	# session: the score bonus is granted once, the notice fires and the
 	# player is free to keep roaming the emptied level (no DONE state).
+	# Floors without an exit pad (the office campaign) clear on the last
+	# guard falling.
+	if remaining == 0 and not cleared and exit.x < -90000.0:
+		cleared = true
+		score += 500
+		checkpoint = score
 	if remaining == 0 and not cleared and player.position.distance_squared_to(exit) < EXIT_RANGE * EXIT_RANGE:
 		cleared = true
 		score += 500
@@ -309,6 +349,7 @@ func _update_player(delta: float) -> void:
 		_move(player, _dash_direction * DASH_SPEED * delta)
 	else:
 		_move(player, _input_direction * WALK_SPEED * delta)
+	_player_doors()
 	if player.strike_left <= 0.0:
 		player.aim = _input_aim
 		player.angle = _input_aim
@@ -385,7 +426,7 @@ func _strike() -> void:
 			continue
 		if absf(angle_difference(player.angle, offset.angle())) >= STRIKE_ARC:
 			continue
-		_knock_out(guard, offset.angle(), true)
+		_hit_guard(guard, offset.angle(), true)
 
 
 ## Smashes fixtures along a segment (melee strikes and dashes).
@@ -400,6 +441,15 @@ func _kick(actor: Dictionary, angle: float, reach: float) -> void:
 		if not geometry.visible(actor.position, rect.get_center(), rect):
 			continue
 		_hit_fixture(fixture, angle, true, false)
+	for monitor in monitors:
+		if not monitor.alive:
+			continue
+		var rect: Rect2 = monitor.rect
+		if not Geometry.line_intersects(actor.position, end, rect):
+			continue
+		if not geometry.visible(actor.position, rect.get_center(), rect):
+			continue
+		_destroy_monitor(monitor)
 
 
 ## Damages a fixture. Returns true when it broke; the caller emits the impact.
@@ -437,14 +487,24 @@ func _knock_out(guard: Dictionary, angle: float, heavy: bool) -> void:
 		"angle": angle, "heavy": heavy, "reward": reward, "sound": "hit"})
 	_emit({"type": "float", "x": guard.position.x, "y": guard.position.y, "text": "+%d" % reward})
 	if guard.weapon != "":
-		pickups.append({"position": guard.position, "count": 2})
+		pickups.append({"position": guard.position, "count": 2, "kind": "supply"})
 	if remaining == 0:
 		for shot in shots:
 			if not shot.friendly:
 				shot.life = 0.0
-		_emit({"type": "notice", "message": "ШЛЮЗ ОТКРЫТ"})
+		if _level.has("exit"):
+			_emit({"type": "notice", "message": "ШЛЮЗ ОТКРЫТ"})
+			_emit({"type": "exit_opened"})
+		else:
+			_emit({"type": "notice", "message": "ЭТАЖ ЗАЧИЩЕН"})
 		_emit({"type": "sound", "name": "clear"})
-		_emit({"type": "exit_opened"})
+	var room_index: int = guard.get("spawned_room", -1)
+	if room_index >= 0 and room_index < rooms.size():
+		rooms[room_index]["spawned_alive"] = maxi(0, int(rooms[room_index]["spawned_alive"]) - 1)
+	if String(guard.get("role", "")) == "boss":
+		pickups.append({"position": guard.position, "kind": "stair"})
+		_emit({"type": "notice", "message": "КАРТА ЛЕСТНИЦЫ · СОСЕДНИЕ ЭТАЖИ ОТКРЫТЫ"})
+		_emit({"type": "sound", "name": "card"})
 
 
 func _damage_player(angle: float, _heavy: bool) -> void:
@@ -462,14 +522,19 @@ func _update_pickups() -> void:
 	var index := pickups.size() - 1
 	while index >= 0:
 		var pickup: Dictionary = pickups[index]
-		var spec: Dictionary = Weapons.SPECS[player.weapon]
-		var stock: Dictionary = player.inventory[player.weapon]
-		if not player.fallen and player.position.distance_to(pickup.position) <= PICKUP_RANGE \
-				and stock.reserve < spec.capacity * 2:
-			stock.reserve = mini(spec.capacity * 2,
-				stock.reserve + ceili(spec.crate * pickup.count / 4.0))
-			_emit({"type": "sound", "name": "pickup"})
-			pickups.remove_at(index)
+		if not player.fallen and player.position.distance_to(pickup.position) <= PICKUP_RANGE:
+			var kind := String(pickup.get("kind", "supply"))
+			if kind == "supply":
+				var spec: Dictionary = Weapons.SPECS[player.weapon]
+				var stock: Dictionary = player.inventory[player.weapon]
+				if stock.reserve < spec.capacity * 2:
+					stock.reserve = mini(spec.capacity * 2,
+						stock.reserve + ceili(spec.crate * pickup.count / 4.0))
+					_emit({"type": "sound", "name": "pickup"})
+					pickups.remove_at(index)
+			else:
+				_take_card(kind)
+				pickups.remove_at(index)
 		index -= 1
 
 
@@ -494,6 +559,20 @@ func _update_shots(delta: float) -> void:
 		var angle: float = shot.velocity.angle()
 		for segment in segments:
 			shot.position += shot.velocity * stride
+			# Monitors ride on desks, so a shot must be able to kill the
+			# screen BEFORE the desk itself stops the bullet.
+			if shot.friendly:
+				var monitor_hit := false
+				for monitor in monitors:
+					if not monitor.alive:
+						continue
+					if Geometry.circle_hits(shot.position, 6.0, monitor.rect):
+						_destroy_monitor(monitor)
+						shot.life = 0.0
+						monitor_hit = true
+						break
+				if monitor_hit:
+					break
 			if geometry.solid(shot.position, 1.0):
 				var fixture := _fixture_at(shot.position)
 				if not fixture.is_empty():
@@ -510,9 +589,7 @@ func _update_shots(delta: float) -> void:
 					if guard.fallen:
 						continue
 					if shot.position.distance_squared_to(guard.position) < GUARD_HIT_RADIUS * GUARD_HIT_RADIUS:
-						_emit({"type": "impact", "x": shot.position.x, "y": shot.position.y,
-							"angle": angle, "heavy": shot.heavy, "flesh": true, "sound": "hit"})
-						_knock_out(guard, angle, shot.heavy)
+						_hit_guard(guard, angle, shot.heavy)
 						shot.life = 0.0
 						hit = true
 						break
@@ -872,3 +949,173 @@ func _shoot_guard(guard: Dictionary) -> void:
 	_emit({"type": "fire", "x": guard.position.x, "y": guard.position.y, "angle": guard.aim,
 		"weapon": guard.weapon, "friendly": false, "sound": "fire"})
 	_hear(guard.position, 440.0 if guard.weapon == "mossberg" else 340.0)
+
+
+## A shot or a melee hit lands on a guard: regular ones fall in one hit, the
+## server-room boss soaks several — every non-lethal hit alerts him.
+func _hit_guard(guard: Dictionary, angle: float, heavy: bool) -> void:
+	guard.health -= 1
+	if guard.health <= 0:
+		_knock_out(guard, angle, heavy)
+		return
+	_emit({"type": "impact", "x": guard.position.x, "y": guard.position.y,
+		"angle": angle, "heavy": heavy, "flesh": true, "sound": "hit"})
+	guard.last_known = player.position
+	guard.memory = 6.0
+	if guard.state == STATE_PATROL or guard.state == STATE_INVESTIGATE:
+		_change(guard, STATE_CHASE)
+		guard.reaction = maxf(guard.reaction, 0.3)
+
+
+## Monitors hatch subagents only while the player stands in the same office
+## or meeting room; the corridor is a rest zone by design, so nothing ever
+## spawns behind the player's back out there.
+func _update_monitors(delta: float) -> void:
+	if player.fallen:
+		return
+	var room_index := _room_at(player.position)
+	if room_index < 0:
+		return
+	var kind := String(rooms[room_index]["kind"])
+	if kind != "office" and kind != "meeting":
+		return
+	if int(rooms[room_index]["spawned_alive"]) >= SPAWN_CAP:
+		return
+	for monitor in monitors:
+		if not monitor.alive or int(monitor.room) != room_index:
+			continue
+		monitor.left -= delta
+		if monitor.left <= 0.0:
+			monitor.left = SPAWN_INTERVAL
+			_spawn_from_monitor(monitor, room_index)
+
+
+func _spawn_from_monitor(monitor: Dictionary, room_index: int) -> void:
+	var center: Vector2 = monitor.rect.get_center()
+	var half: Vector2 = monitor.rect.size * 0.5 + Vector2(14, 14)
+	var spawn_at := center
+	for offset in [Vector2(half.x, 0), Vector2(-half.x, 0), Vector2(0, half.y), Vector2(0, -half.y),
+			Vector2(half.x, half.y), Vector2(-half.x, -half.y),
+			Vector2(half.x, -half.y), Vector2(-half.x, half.y)]:
+		var candidate: Vector2 = center + offset
+		if not geometry.solid(candidate, Geometry.RADIUS):
+			spawn_at = candidate
+			break
+	var role := String(monitor.role)
+	var role_spec: Dictionary = ROLES[role]
+	var index := guards.size()
+	var heading: float = (player.position - spawn_at).angle()
+	guards.append({
+		"position": spawn_at, "origin": spawn_at,
+		"angle": heading, "aim": heading, "origin_angle": heading,
+		"steps": 0.0, "step_angle": heading, "step_at": -10.0, "gait": 0.0,
+		"fallen": false, "alert": true, "role": role, "state": STATE_CHASE,
+		"weapon": role_spec.weapon, "charge": 0.0, "recoil": 0.0, "index": index,
+		"cooldown": 0.0, "stunned": 0.0, "memory": 6.0, "reaction": 0.35,
+		"last_known": player.position, "dodge": 1.0 if index % 2 else -1.0,
+		"anchor": spawn_at, "anchor_age": 0.0,
+		"side": 1.0 if index % 2 else -1.0,
+		"patrol_step": 0, "patrol_wait": 0.0,
+		"patrol_point": null, "patrol_heading": null,
+		"cover": null, "cover_time": 0.0, "burst_left": 0, "burst_delay": 0.0,
+		"health": 1, "spawned_room": room_index,
+	})
+	remaining += 1
+	total += 1
+	rooms[room_index]["spawned_alive"] = int(rooms[room_index]["spawned_alive"]) + 1
+	_emit({"type": "monitor_spawn", "x": spawn_at.x, "y": spawn_at.y, "sound": "monitor"})
+
+
+func _destroy_monitor(monitor: Dictionary) -> void:
+	monitor.alive = false
+	score += MONITOR_SCORE
+	var center: Vector2 = monitor.rect.get_center()
+	_emit({"type": "monitor_broken", "x": monitor.rect.position.x, "y": monitor.rect.position.y,
+		"w": monitor.rect.size.x, "h": monitor.rect.size.y, "sound": "monitor"})
+	_emit({"type": "float", "x": center.x, "y": center.y, "text": "+%d" % MONITOR_SCORE})
+
+
+## Walking into a door opens it (free or card-unlocked); a locked one thuds
+## and reminds about the card.
+func _player_doors() -> void:
+	for fixture in geometry.fixtures:
+		if fixture.broken or String(fixture.kind) != "door":
+			continue
+		var rect: Rect2 = fixture.rect
+		if not Geometry.circle_hits(player.position, Geometry.RADIUS + 2.0, rect):
+			continue
+		if String(fixture.get("lock", "")) != "" and not bool(fixture.get("unlocked", false)):
+			if clock - _bump_at > BUMP_NOTICE_COOLDOWN:
+				_bump_at = clock
+				_emit({"type": "notice", "message": "ЗАКРЫТО · НУЖНА КАРТА-ПРОПУСК"})
+				_emit({"type": "sound", "name": "empty"})
+			return
+		_hit_fixture(fixture, player.angle, true, true)
+		return
+
+
+## Card pickups: the kitchen master card clears this floor's door locks and
+## the server lock; the stair card is broadcast by the campaign to every
+## stairwell door in the building.
+func _take_card(kind: String) -> void:
+	if kind == "master":
+		master_taken = true
+		geometry.unlock("floor")
+		geometry.unlock("server")
+		_emit({"type": "card", "kind": "master"})
+		_emit({"type": "notice", "message": "ПРОПУСК ЭТАЖА · ДВЕРИ ОТКРЫТЫ"})
+		_emit({"type": "sound", "name": "card"})
+	elif kind == "stair":
+		_emit({"type": "card", "kind": "stair"})
+		_emit({"type": "notice", "message": "КАРТА ЛЕСТНИЦЫ · СОСЕДНИЕ ЭТАЖИ ОТКРЫТЫ"})
+		_emit({"type": "sound", "name": "card"})
+
+
+func _room_of_rect(rect: Rect2) -> int:
+	var center := rect.get_center()
+	for index in rooms.size():
+		if (rooms[index]["rect"] as Rect2).has_point(center):
+			return index
+	return -1
+
+
+func _room_at(position: Vector2) -> int:
+	for index in rooms.size():
+		if (rooms[index]["rect"] as Rect2).has_point(position):
+			return index
+	return -1
+
+
+## Music tension for the current spot: rooms with live threats hum with the
+## action loop; corridors, the kitchen and toilets keep the calm pad.
+func tension() -> String:
+	var room_index := _room_at(player.position)
+	if room_index < 0:
+		return "calm"
+	var room: Dictionary = rooms[room_index]
+	var kind := String(room["kind"])
+	if kind == "corridor" or kind == "kitchen" or kind == "toilet" or kind == "stair":
+		return "calm"
+	if int(room["spawned_alive"]) > 0:
+		return "action"
+	for monitor in monitors:
+		if monitor.alive and String(monitor.role) != "" and int(monitor.room) == room_index:
+			return "action"
+	var rect: Rect2 = room["rect"]
+	for guard in guards:
+		if not guard.fallen and rect.has_point(guard.position):
+			return "action"
+	return "calm"
+
+
+## Campaign floor switch: adopt the travelling player (inventory, weapon,
+## timers) at a position on this floor. The stair shaft geometry is identical
+## on every floor, so x/y carries over unchanged.
+func adopt_player(source: Dictionary, position: Vector2) -> void:
+	player = source.duplicate(true)
+	player["position"] = position
+	player["fallen"] = false
+	player["dash_left"] = 0.0
+	player["strike_left"] = 0.0
+	player["recoil"] = 0.0
+	_clear_input()

@@ -38,11 +38,17 @@ func _init(level: Dictionary) -> void:
 	for box in level.walls:
 		_walls.append(rectangle(box))
 	for box in level.doors:
-		fixtures.append({"rect": rectangle(box), "kind": "door", "health": 2, "broken": false})
+		var lock := String(box[4]) if box.size() > 4 else ""
+		fixtures.append({"rect": rectangle(box), "kind": "door", "health": 2, "broken": false,
+			"lock": lock, "unlocked": false})
 	for box in level.glass:
 		fixtures.append({"rect": rectangle(box), "kind": "glass", "health": 1, "broken": false})
 	for prop in level.props:
 		_props.append(rectangle(prop, 1))
+	# Plywood partitions are low walls: solid and opaque for the sim, rendered
+	# short by the world builder (they live in a separate array only for art).
+	for partition in level.get("partitions", []):
+		_props.append(rectangle(partition, 0))
 	_rebuild()
 
 
@@ -162,6 +168,9 @@ func break_fixture(rect: Rect2, force: bool) -> bool:
 	for fixture in fixtures:
 		if fixture.broken or fixture.rect != rect:
 			continue
+		# Card-locked doors are immune until their lock is cleared.
+		if String(fixture.get("lock", "")) != "" and not bool(fixture.get("unlocked", false)):
+			return false
 		if not force:
 			fixture.health -= 1
 			if fixture.health > 0:
@@ -177,6 +186,15 @@ func break_fixture(rect: Rect2, force: bool) -> bool:
 		_flows.clear()
 		return true
 	return false
+
+
+## Clears a card lock on every intact fixture carrying it. The sim calls this
+## when the player picks the matching card; the world reads `unlocked` for
+## its door LED visuals.
+func unlock(lock_id: String) -> void:
+	for fixture in fixtures:
+		if String(fixture.get("lock", "")) == lock_id and not fixture.broken:
+			fixture.unlocked = true
 
 
 ## Called once per sim frame; bounds how many stale flow fields refresh

@@ -37,6 +37,10 @@ var sprites: Sprites
 var _mats: Dictionary = {}
 var _side_view := false
 var _side_y := 2.0
+## World-Y offset of the active floor (the campaign stacks floors) plus the
+## player's own height while climbing the stairwell ring.
+var floor_y := 0.0
+var player_local_z := 0.0
 var _player: Dictionary = {}
 var _guards: Array = []
 var _pickups: Array = []
@@ -83,6 +87,10 @@ func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
 	sim = sim_ref
 	if sim == null:
 		return
+	floor_y = float(sim.get("floor_y")) if sim.get("floor_y") != null else 0.0
+	player_local_z = 0.0
+	if sim.has_method("player_world_z"):
+		player_local_z = maxf(0.0, sim.player_world_z() - floor_y)
 	var player: Dictionary = sim.player
 	_sync_player(player, delta, frozen)
 	_sync_guards(frozen)
@@ -203,7 +211,8 @@ func _sync_player(player: Dictionary, delta: float, frozen: bool) -> void:
 	if not fallen and player.get("gait", 0.0) > 0.2 and not frozen:
 		actor.phase = Sprites.phase_index(player.get("steps", 0.0))
 	_set_frame(sprite, "courier", player.get("weapon", "glock"), actor.phase, fallen)
-	sprite.position = _world_pos(player.position, _height())
+	sprite.position = Vector3(player.position.x / PPU, floor_y + player_local_z + _height(),
+		player.position.y / PPU)
 	# JS ctx.rotate(aim) spins clockwise (y-down); Godot yaw spins
 	# counter-clockwise on screen, so the sign is negated.
 	sprite.rotation.y = -player.get("aim", 0.0)
@@ -229,7 +238,8 @@ func _spawn_ghosts(player: Dictionary, delta: float, frozen: bool) -> void:
 	var sprite: Sprite3D = ghost.sprite
 	# Ghosts share the player's current frame region.
 	sprite.region_rect = _player.sprite.region_rect
-	sprite.position = Vector3(_player.sprite.position.x, _ghost_height(), _player.sprite.position.z)
+	sprite.position = Vector3(_player.sprite.position.x, floor_y + player_local_z + _ghost_height(),
+		_player.sprite.position.z)
 	sprite.rotation.y = _player.sprite.rotation.y
 	sprite.modulate = Color(1.0, 1.0, 1.0, GHOST_ALPHA)
 	sprite.visible = true
@@ -244,7 +254,7 @@ func _sync_ghosts(delta: float, frozen: bool) -> void:
 			ghost.age += delta
 		var t: float = ghost.age / GHOST_LIFE
 		ghost.sprite.visible = true
-		ghost.sprite.position.y = _ghost_height()
+		ghost.sprite.position.y = floor_y + player_local_z + _ghost_height()
 		ghost.sprite.modulate = Color(1.0, 1.0, 1.0, GHOST_ALPHA * (1.0 - t))
 
 
@@ -257,8 +267,7 @@ func _sync_guards(frozen: bool) -> void:
 			actor.mark_b.queue_free()
 		_guards.clear()
 		for state in guards:
-			var type: String = Sprites.guard_type(state.get("role", "patrol"))
-			var actor: Dictionary = _make_character(type, _weapon_id(state))
+			var actor: Dictionary = _make_character(_guard_sprite(state), _weapon_id(state))
 			add_child(actor.sprite)
 			actor.mark_a = _make_marker_box()
 			actor.mark_b = _make_marker_box()
@@ -274,7 +283,7 @@ func _sync_guards(frozen: bool) -> void:
 		if not fallen and state.get("gait", 0.0) > 0.2 and not frozen:
 			actor.phase = Sprites.phase_index(state.get("steps", 0.0))
 		_set_frame(sprite, actor.type, _weapon_id(state), actor.phase, fallen)
-		sprite.position = _world_pos(state.position, _height())
+		sprite.position = _world_pos(state.position, floor_y + _height())
 		sprite.rotation.y = -state.get("angle", 0.0)
 		_sync_marker(actor, state, fallen)
 
@@ -286,8 +295,8 @@ func _sync_marker(actor: Dictionary, state: Dictionary, fallen: bool) -> void:
 	actor.mark_b.visible = alert
 	if not alert:
 		return
-	actor.mark_a.position = _world_pos(state.position, MARKER_Y)
-	actor.mark_b.position = _world_pos(state.position, MARKER_Y_TOP)
+	actor.mark_a.position = _world_pos(state.position, floor_y + MARKER_Y)
+	actor.mark_b.position = _world_pos(state.position, floor_y + MARKER_Y_TOP)
 	var color: Color = ALERT_ATTACK if state.get("state", "") == STATE_ATTACK else ALERT_CALM
 	if actor.mark_color != color:
 		actor.mark_color = color
@@ -299,6 +308,16 @@ func _sync_marker(actor: Dictionary, state: Dictionary, fallen: bool) -> void:
 func _weapon_id(state: Dictionary) -> String:
 	var weapon: String = state.get("weapon", "")
 	return "none" if weapon == "" else weapon
+
+
+## The characters atlas has no boss frames yet — fall back to an armed guard
+## sprite until the boss art is baked.
+func _guard_sprite(state: Dictionary) -> String:
+	var type := Sprites.guard_type(String(state.get("role", "patrol")))
+	var weapon := _weapon_id(state)
+	if sprites.has_char_frame(Sprites.char_name(type, weapon, 0)):
+		return type
+	return Sprites.guard_type("gunner") if weapon != "none" else Sprites.guard_type("patrol")
 
 
 func _sync_pickups() -> void:
@@ -313,7 +332,8 @@ func _sync_pickups() -> void:
 		sprite.visible = true
 		# JS supply bob: sin(clock * 4 + x) * 2 sim px on Z.
 		var bob: float = sin(sim.clock * 4.0 + pickup.position.x) * PICKUP_BOB / PPU
-		sprite.position = Vector3(pickup.position.x / PPU, PICKUP_Y, pickup.position.y / PPU + bob)
+		sprite.position = Vector3(pickup.position.x / PPU, floor_y + PICKUP_Y,
+			pickup.position.y / PPU + bob)
 
 
 func _sync_strikes(player: Dictionary, frozen: bool) -> void:
@@ -332,7 +352,7 @@ func _sync_strikes(player: Dictionary, frozen: bool) -> void:
 	for i in _strikes.size():
 		var node: MeshInstance3D = _strikes[i]
 		var spread := (i - 1) * 0.28
-		node.position = _world_pos(player.position, STRIKE_Y)
+		node.position = _world_pos(player.position, floor_y + STRIKE_Y)
 		node.rotation.y = -aim - spread
 		node.position.x += cos(aim + spread) * 0.6
 		node.position.z += sin(aim + spread) * 0.6

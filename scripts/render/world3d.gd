@@ -1,9 +1,12 @@
 extends Node3D
 
-## Static world builder from the baked original-art assets (tools/extract):
-## the floor is the level layer texture painted by the JS renderer code, walls
-## are volumetric boxes with the baked wall art on their top face, props and
-## fixtures are the original sprite PNGs lying flat on the floor plane.
+## World builder. Two modes:
+##  - build(level): the baked original-art club range (nav_check / tests).
+##  - build_campaign(campaign): the office building — one floor per campaign
+##    entry, each in its own Node3D container lifted by index * pitch, so all
+##    floors exist at once (the dollhouse) and the camera rises through the
+##    stairwell shaft without any loading. Office floors are painted
+##    procedurally from the room list — no baked layer texture.
 ## Simulation units are pixels; world units are pixels / PPU (x -> x, y -> z).
 
 const Sprites := preload("res://scripts/render/sprites.gd")
@@ -22,10 +25,51 @@ const WALL_COLOR := Color("1c232b")
 const GROUND_COLOR := Color("0e0a1a")
 const MAX_OMNI := 12
 
+# Office palette: a dark floor after hours — muted blue-gray shells, plywood
+# partitions, pale fluorescent points and a few glowing CRT screens.
+const OFFICE_WALL := Color("2a3140")
+const OFFICE_WALL_TOP := Color("39424f")
+const OFFICE_GROUND := Color("0a0c10")
+const PLYWOOD := Color("8a8171")
+const PLYWOOD_DARK := Color("5f584a")
+const PARTITION_H := 1.15
+const MONITOR_GLOW := Color("59f7d2")
+const MONITOR_CASE := Color("14181f")
+const LED_RED := Color("ff5c5c")
+const LED_GREEN := Color("57e389")
+const OFFICE_PROP_DIR := "res://assets/office/props/"
+
+const ROOM_COLORS := {
+	"openspace": Color("222735"), "corridor": Color("2e3444"),
+	"office": Color("242a3a"), "meeting": Color("282f44"),
+	"toilet": Color("2a3444"), "kitchen": Color("332e24"),
+	"server": Color("171b26"), "stair": Color("232835"),
+}
+
+## Per-kind volume heights for office props (walls 2.75, partitions 1.15).
+const OFFICE_PROP_H := {
+	"desk": 0.62, "chair": 0.42, "meeting_table": 0.62, "server_rack": 1.25,
+	"copier": 0.75, "vending": 1.35, "plant": 0.85, "kitchen_counter": 0.62,
+	"fridge": 1.1, "wc_stall": 1.3, "locker": 1.2, "shelf": 1.0,
+	"file_cabinet": 0.75, "water_cooler": 1.05,
+}
+
+const DOOR_ART := {
+	"server": "door_server.png", "stair": "door_stair.png", "": "door_office.png",
+}
+
+const STAIR_STEPS := 36
+
 var sprites: Sprites
 var _mats: Dictionary = {}
+var _office_tex: Dictionary = {}
 var _level: Dictionary
 var _fixtures: Dictionary = {}
+var _monitors: Array = []
+var _door_leds: Array = []
+var _floor_containers: Array = []
+var _owner: Node3D = self
+var _office := false
 var _exit_sprites: Dictionary = {}
 var _exit_open := false
 var _side_view := false
@@ -35,16 +79,22 @@ var _warmup_until := 0
 var _warmup_done := false
 
 
-## Briefly draw the broken fixture art and the open exit pad at spawn:
-## their textures upload to the GPU and shader variants compile here,
-## not on the first breach / first cleared exit. Time-based, because the
-## first render lands ~0.8 s after launch.
+## Briefly draw the broken fixture art (club) or dead monitor screens (office)
+## at spawn: their textures upload to the GPU and shader variants compile
+## here, not on the first breach. Time-based, because the first render lands
+## ~0.8 s after launch.
 func _start_warmup() -> void:
-	for pair in _fixtures.values():
-		(pair["mat"] as StandardMaterial3D).albedo_texture = pair["broken"]
-	var open: Sprite3D = _exit_sprites.get("open", null)
-	if open != null:
-		open.visible = true
+	if _office:
+		for monitor in _monitors:
+			if bool(monitor.alive):
+				(monitor.screen as MeshInstance3D).material_override = monitor.broken
+	else:
+		for pair in _fixtures.values():
+			if pair.get("broken") != null:
+				(pair["mat"] as StandardMaterial3D).albedo_texture = pair["broken"]
+		var open: Sprite3D = _exit_sprites.get("open", null)
+		if open != null:
+			open.visible = true
 	_warmup_until = Time.get_ticks_msec() + 2000
 
 
@@ -53,16 +103,24 @@ func _process(_delta: float) -> void:
 		if Time.get_ticks_msec() < _warmup_until:
 			return
 		_warmup_done = true
-		for pair in _fixtures.values():
-			(pair["mat"] as StandardMaterial3D).albedo_texture = pair["intact"]
-		var open: Sprite3D = _exit_sprites.get("open", null)
-		if open != null:
-			open.visible = false
+		if _office:
+			for monitor in _monitors:
+				if bool(monitor.alive):
+					(monitor.screen as MeshInstance3D).material_override = monitor.glow
+		else:
+			for pair in _fixtures.values():
+				if pair.get("broken") != null:
+					(pair["mat"] as StandardMaterial3D).albedo_texture = pair["intact"]
+			var open: Sprite3D = _exit_sprites.get("open", null)
+			if open != null:
+				open.visible = false
 		set_process(false)
 
 
 func build(level: Dictionary) -> void:
 	sprites = Sprites.new()
+	_office = false
+	_owner = self
 	_level = level
 	_environment()
 	_ground(level)
@@ -73,6 +131,33 @@ func build(level: Dictionary) -> void:
 	_lights(level.get("lights", []))
 	_exit_pad(level.get("exit", [0, 0]))
 	_start_warmup()
+
+
+## The office building: one container per floor, lifted by pitch. Floors two
+## steps away from the active one are hidden (see set_active_floor) — the
+## sim freezes them anyway, so this is pure render culling.
+func build_campaign(campaign: Dictionary) -> void:
+	sprites = Sprites.new()
+	_office = true
+	_environment()
+	var pitch := float(campaign.get("pitch", 3.2))
+	var index := 0
+	for level in campaign.floors:
+		var container := Node3D.new()
+		container.position.y = index * pitch
+		add_child(container)
+		_floor_containers.append(container)
+		_owner = container
+		_build_office_floor(level, index, pitch)
+		index += 1
+	_owner = self
+	set_active_floor(int(campaign.get("start_floor", 0)))
+	_start_warmup()
+
+
+func set_active_floor(index: int) -> void:
+	for i in _floor_containers.size():
+		(_floor_containers[i] as Node3D).visible = absi(i - index) <= 1
 
 
 func mat(color: Color) -> StandardMaterial3D:
@@ -93,7 +178,7 @@ func box(size: Vector3, color: Color, pos: Vector3) -> MeshInstance3D:
 	node.mesh = mesh
 	node.material_override = mat(color)
 	node.position = pos
-	add_child(node)
+	_owner.add_child(node)
 	return node
 
 
@@ -101,39 +186,87 @@ func world_pos(px: Vector2, y := 0.0) -> Vector3:
 	return Vector3(px.x / PPU, y, px.y / PPU)
 
 
-func remove_fixture(x: float, y: float, w: float, h: float) -> void:
-	var pair: Dictionary = _fixtures.get(_fixture_key(x, y, w, h), {})
+func office_texture(file: String) -> Texture2D:
+	if not _office_tex.has(file):
+		_office_tex[file] = load(OFFICE_PROP_DIR + file)
+	return _office_tex[file]
+
+
+func remove_fixture(x: float, y: float, w: float, h: float, floor_index := 0) -> void:
+	var pair: Dictionary = _fixtures.get(_fixture_key(floor_index, x, y, w, h), {})
 	if pair.is_empty():
 		return
-	(pair["mat"] as StandardMaterial3D).albedo_texture = pair["broken"]
-	# A broken door is an EMPTY opening: the box goes away (the sim stops
-	# blocking it too) and the debris art drops to the floor as rubble.
-	# Glass keeps its floating pane and only swaps the art.
+	var top: MeshInstance3D = pair["top"]
 	var box_node: MeshInstance3D = pair.get("box")
+	if pair.get("broken") != null:
+		(pair["mat"] as StandardMaterial3D).albedo_texture = pair["broken"]
 	if box_node != null:
+		# A broken door is an EMPTY opening: the box goes away and the
+		# debris art drops to the floor as rubble.
 		box_node.visible = false
-		(pair["top"] as MeshInstance3D).position.y = 0.03
+		top.position.y = 0.03
+	else:
+		# Glass: the pane shatters away entirely.
+		top.visible = false
+	var led: Dictionary = pair.get("led", {})
+	if not led.is_empty():
+		(led.node as MeshInstance3D).visible = false
 
 
-func set_exit_open(open: bool) -> void:
-	if _exit_open == open:
-		return
-	_exit_open = open
-	_exit_sprites.get("open", null).visible = open
-	_exit_sprites.get("closed", null).visible = not open
+## A monitor died: its screen swaps to the broken art and stops glowing.
+func remove_monitor(x: float, y: float, w: float, h: float, floor_index := 0) -> void:
+	for monitor in _monitors:
+		var rect: Rect2 = monitor.rect
+		if int(monitor.floor) == floor_index \
+				and absf(rect.position.x - x) < 0.5 and absf(rect.position.y - y) < 0.5 \
+				and absf(rect.size.x - w) < 0.5 and absf(rect.size.y - h) < 0.5:
+			monitor.alive = false
+			(monitor.screen as MeshInstance3D).material_override = monitor.broken
+			return
 
 
-## Restore every breakable fixture to its intact art and close the exit
-## pad. The sim rebuilds its geometry on restart — the world sprites
-## must match, or doors stay visually broken while their hitboxes are
-## back (reported after a ЗАНОВО from the death screen).
+## Card LEDs on one floor's doors go green (the master card).
+func set_unlocked_floor(floor_index: int, lock: String) -> void:
+	for led in _door_leds:
+		if String(led.lock) == lock and int(led.floor) == floor_index:
+			_set_led(led, LED_GREEN)
+
+
+## Card LEDs everywhere go green (the stair card opens every stairwell door).
+func set_unlocked_everywhere(lock: String) -> void:
+	for led in _door_leds:
+		if String(led.lock) == lock:
+			_set_led(led, LED_GREEN)
+
+
+func _set_led(led: Dictionary, color: Color) -> void:
+	var material: StandardMaterial3D = led.mat
+	material.albedo_color = color
+	material.emission = color
+
+
+## Restore every dynamic visual: fixture art and boxes, monitor screens,
+## door LEDs. The sim rebuilds fresh geometry on restart — the world must
+## match, or doors stay visually broken while their hitboxes are back.
 func reset_dynamic() -> void:
 	for pair in _fixtures.values():
-		(pair["mat"] as StandardMaterial3D).albedo_texture = pair["intact"]
+		if pair.get("broken") != null:
+			(pair["mat"] as StandardMaterial3D).albedo_texture = pair["intact"]
+		var top: MeshInstance3D = pair["top"]
 		var box_node: MeshInstance3D = pair.get("box")
 		if box_node != null:
 			box_node.visible = true
-			(pair["top"] as MeshInstance3D).position.y = WALL_H + 0.012
+			top.position.y = WALL_H + 0.012
+		else:
+			top.visible = true
+		var led: Dictionary = pair.get("led", {})
+		if not led.is_empty():
+			(led.node as MeshInstance3D).visible = true
+			_set_led(led, LED_RED)
+	for monitor in _monitors:
+		monitor.alive = bool(monitor.start_alive)
+		(monitor.screen as MeshInstance3D).material_override = monitor.glow if bool(monitor.alive) \
+			else monitor.dead
 	set_exit_open(false)
 
 
@@ -160,8 +293,8 @@ func set_camera_height(height: float) -> void:
 		_env.fog_density = FOG_DENSITY * FOG_CAMERA_DIST / maxf(height, 1.0)
 
 
-func _fixture_key(x: float, y: float, w: float, h: float) -> String:
-	return "%d_%d_%d_%d" % [roundi(x), roundi(y), roundi(w), roundi(h)]
+func _fixture_key(floor_index: int, x: float, y: float, w: float, h: float) -> String:
+	return "%d_%d_%d_%d_%d" % [floor_index, roundi(x), roundi(y), roundi(w), roundi(h)]
 
 
 const FOG_DENSITY := 0.00097  # tuned for the default top camera distance
@@ -187,13 +320,13 @@ func _environment() -> void:
 	_env = env
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
-	add_child(world_env)
+	_owner.add_child(world_env)
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color(0.75, 0.8, 1.0)
 	sun.light_energy = 0.4
 	sun.rotation_degrees = Vector3(-55.0, -35.0, 0.0)
 	sun.shadow_enabled = false
-	add_child(sun)
+	_owner.add_child(sun)
 
 
 func _ground(level: Dictionary) -> void:
@@ -217,7 +350,7 @@ func _floor(level: Dictionary) -> void:
 	m.roughness = 1.0
 	node.material_override = m
 	node.position = Vector3(size[0] / PPU * 0.5, FLOOR_Y, size[1] / PPU * 0.5)
-	add_child(node)
+	_owner.add_child(node)
 
 
 func _walls(walls: Array) -> void:
@@ -242,9 +375,10 @@ func _walls(walls: Array) -> void:
 		m.roughness = 1.0
 		node.material_override = m
 		node.position = Vector3(cx, WALL_H + 0.012, cz)
-		add_child(node)
+		_owner.add_child(node)
 
 
+## Club fixtures from the baked manifest (intact/broken art pairs).
 func _build_fixtures() -> void:
 	var by_id: Dictionary = {}
 	for entry in sprites.manifest.fixtures:
@@ -273,12 +407,11 @@ func _build_fixtures() -> void:
 		var top := _fixture_top(
 			Vector2(float(pair.intact.pw) / PPU, float(pair.intact.ph) / PPU),
 			Vector3(cx, WALL_H + 0.012, cz), String(pair.intact.file))
-		_fixtures[_fixture_key(rect[0], rect[1], rect[2], rect[3])] = {
-			"mat": top.material_override,
-			"top": top,
-			"box": box_node,
+		_fixtures[_fixture_key(0, x, y, w, h)] = {
+			"mat": top.material_override, "top": top, "box": box_node,
 			"intact": sprites.texture(String(pair.intact.file)),
 			"broken": sprites.texture(String(pair.broken.file)),
+			"led": {}, "lock": "",
 		}
 
 
@@ -287,26 +420,13 @@ func _build_fixtures() -> void:
 ## canvas black. On a door the transparency reveals the dark box beneath
 ## (an open doorway with fragments); on glass it reveals the floor.
 func _fixture_top(size: Vector2, pos: Vector3, file: String) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	var mesh := PlaneMesh.new()
-	mesh.size = size
-	node.mesh = mesh
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = sprites.texture(file)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	m.roughness = 1.0
-	node.material_override = m
-	node.position = pos
-	add_child(node)
+	var node := _flat_quad(size, pos, sprites.texture(file))
+	node.material_override.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	return node
 
 
-## Per-kind volume heights, world units. The perspective camera leans
-## taller volumes harder at the screen edges — walls are 2.75 — so the
-## ordering is: crates < bench ≈ table ≈ sofa < fountain < booth <
-## lamp < tree < walls.
+## Club props from the baked manifest: volumetric boxes with the prop art
+## on the top face (see PROP_HEIGHTS for the ordering).
 const PROP_HEIGHTS := {
 	"crate": 0.55,
 	"bench": 0.65,
@@ -328,9 +448,6 @@ func _props(props: Array) -> void:
 		if not baked.has(i):
 			continue
 		var entry: Dictionary = baked[i]
-		# Volumetric like the walls: a box carrying the prop art on its
-		# top face, so the parallax leans props along with the walls.
-		# Heights are per kind (prop[0]) and proportionate to each other.
 		var x := float(prop[1])
 		var y := float(prop[2])
 		var w := float(prop[3])
@@ -339,22 +456,294 @@ func _props(props: Array) -> void:
 		var cz := (y + h * 0.5) / PPU
 		var height: float = PROP_HEIGHTS.get(String(prop[0]), 0.6)
 		box(Vector3(w / PPU, height, h / PPU), WALL_COLOR, Vector3(cx, height * 0.5, cz))
+		var node := _flat_quad(Vector2(w / PPU, h / PPU), Vector3(cx, height + 0.012, cz),
+			sprites.tight_texture(entry.file))
+
+
+# --- Office floors ----------------------------------------------------------
+
+
+func _build_office_floor(level: Dictionary, floor_index: int, pitch: float) -> void:
+	var size: Array = level.get("size", [1440, 820])
+	box(Vector3(size[0] / PPU, GROUND_H, size[1] / PPU), OFFICE_GROUND,
+		Vector3(size[0] / PPU * 0.5, -GROUND_H * 0.5, size[1] / PPU * 0.5))
+	_room_slabs(level)
+	_walls_office(level.get("walls", []))
+	_partitions(level.get("partitions", []))
+	_build_office_fixtures(level, floor_index)
+	_props_office(level.get("props", []))
+	_monitors_office(level, floor_index)
+	_lights(level.get("lights", []))
+	_stairs(level, pitch)
+	_save_points(level.get("saves", []))
+
+
+## The floor is painted from the room list — carpet, corridor, tile, server
+## grays. The stairwell shaft stays open (no slab) except a small landing in
+## front of the stair door; the steps render below.
+func _room_slabs(level: Dictionary) -> void:
+	var shaft: Array = level.get("stairs", [])
+	var shaft_rect := Rect2(float(shaft[0]), float(shaft[1]), float(shaft[2]), float(shaft[3]))
+	for room in level.get("rooms", []):
+		var rect := Rect2(float(room[1]), float(room[2]), float(room[3]), float(room[4]))
+		var color: Color = ROOM_COLORS.get(String(room[0]), Color("191d26"))
+		if String(room[0]) == "stair":
+			# Landing strip in front of the stair door, the rest is the hole.
+			var landing := _landing_rect(shaft_rect, level)
+			if landing.has_area():
+				_slab(landing, ROOM_COLORS["corridor"])
+			continue
+		_slab(rect, color)
+
+
+func _landing_rect(shaft_rect: Rect2, level: Dictionary) -> Rect2:
+	for door in level.doors:
+		var rect := Rect2(float(door[0]), float(door[1]), float(door[2]), float(door[3]))
+		if rect.grow(2.0).intersects(shaft_rect):
+			return rect.grow(24.0).intersection(shaft_rect)
+	return Rect2()
+
+
+func _slab(rect: Rect2, color: Color) -> void:
+	var node := MeshInstance3D.new()
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(rect.size.x / PPU, rect.size.y / PPU)
+	node.mesh = mesh
+	var m := mat(color)
+	m.roughness = 0.95
+	node.material_override = m
+	node.position = Vector3(rect.get_center().x / PPU, FLOOR_Y, rect.get_center().y / PPU)
+	_owner.add_child(node)
+
+
+func _walls_office(walls: Array) -> void:
+	for wall in walls:
+		var w := float(wall[2])
+		var h := float(wall[3])
+		var cx := (float(wall[0]) + w * 0.5) / PPU
+		var cz := (float(wall[1]) + h * 0.5) / PPU
+		box(Vector3(w / PPU, WALL_H, h / PPU), OFFICE_WALL, Vector3(cx, WALL_H * 0.5, cz))
+		var node := MeshInstance3D.new()
+		var mesh := PlaneMesh.new()
+		mesh.size = Vector2(w / PPU, h / PPU)
+		node.mesh = mesh
+		var m := mat(OFFICE_WALL_TOP)
+		m.roughness = 0.9
+		node.material_override = m
+		node.position = Vector3(cx, WALL_H + 0.012, cz)
+		_owner.add_child(node)
+
+
+## Plywood partitions: low boxes with the tileable plywood texture on top.
+func _partitions(partitions: Array) -> void:
+	for partition in partitions:
+		var w := float(partition[2])
+		var h := float(partition[3])
+		var cx := (float(partition[0]) + w * 0.5) / PPU
+		var cz := (float(partition[1]) + h * 0.5) / PPU
+		box(Vector3(w / PPU, PARTITION_H, h / PPU), PLYWOOD_DARK, Vector3(cx, PARTITION_H * 0.5, cz))
 		var node := MeshInstance3D.new()
 		var mesh := PlaneMesh.new()
 		mesh.size = Vector2(w / PPU, h / PPU)
 		node.mesh = mesh
 		var m := StandardMaterial3D.new()
-		m.albedo_texture = sprites.tight_texture(entry.file)
+		m.albedo_texture = office_texture("partition_tile.png")
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		m.roughness = 1.0
+		m.uv1_scale = Vector3(w / 64.0, h / 64.0, 1.0)
 		node.material_override = m
-		node.position = Vector3(cx, height + 0.012, cz)
-		add_child(node)
+		node.position = Vector3(cx, PARTITION_H + 0.012, cz)
+		_owner.add_child(node)
+
+
+func _build_office_fixtures(level: Dictionary, floor_index: int) -> void:
+	for door in level.doors:
+		var x := float(door[0])
+		var y := float(door[1])
+		var w := float(door[2])
+		var h := float(door[3])
+		var lock := String(door[4]) if door.size() > 4 else ""
+		_office_fixture(Rect2(x, y, w, h), floor_index, "door", lock)
+	for glass in level.glass:
+		_office_fixture(Rect2(float(glass[0]), float(glass[1]), float(glass[2]), float(glass[3])),
+			floor_index, "glass", "")
+
+
+func _office_fixture(rect: Rect2, floor_index: int, kind: String, lock: String) -> void:
+	var cx := (rect.position.x + rect.size.x * 0.5) / PPU
+	var cz := (rect.position.y + rect.size.y * 0.5) / PPU
+	var box_node: MeshInstance3D = null
+	var top: MeshInstance3D
+	var m: StandardMaterial3D
+	if kind == "door":
+		box_node = box(Vector3(rect.size.x / PPU, WALL_H, rect.size.y / PPU), OFFICE_WALL,
+			Vector3(cx, WALL_H * 0.5, cz))
+		top = _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
+			Vector3(cx, WALL_H + 0.012, cz), office_texture(DOOR_ART.get(lock, "door_office.png")))
+		m = top.material_override
+	else:
+		# Glass: a floating see-through pane, no box — the sim lets vision
+		# through it and so does the render.
+		top = _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
+			Vector3(cx, WALL_H + 0.012, cz), null)
+		m = top.material_override
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color("9fdcea", 0.4)
+	var led: Dictionary = {}
+	if kind == "door" and lock != "":
+		led = _door_led(rect, cx, cz)
+	_fixtures[_fixture_key(floor_index, rect.position.x, rect.position.y, rect.size.x, rect.size.y)] = {
+		"mat": m, "top": top, "box": box_node, "intact": m.albedo_texture, "broken": null,
+		"led": led, "lock": lock,
+	}
+
+
+## A tiny emissive LED chip on the door's top face: red while the card lock
+## holds, green once the matching card unlocks it.
+func _door_led(rect: Rect2, cx: float, cz: float) -> Dictionary:
+	var node := MeshInstance3D.new()
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(0.14, 0.14)
+	node.mesh = mesh
+	var m := StandardMaterial3D.new()
+	m.albedo_color = LED_RED
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.emission_enabled = true
+	m.emission = LED_RED
+	m.emission_energy_multiplier = 1.6
+	node.material_override = m
+	node.position = Vector3(
+		cx + (rect.size.x * 0.5 - 5.0) / PPU, WALL_H + 0.016,
+		cz + (rect.size.y * 0.5 - 5.0) / PPU)
+	_owner.add_child(node)
+	return {"node": node, "mat": m}
+
+
+func _flat_quad(size: Vector2, pos: Vector3, texture: Texture2D) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := PlaneMesh.new()
+	mesh.size = size
+	node.mesh = mesh
+	var m := StandardMaterial3D.new()
+	if texture != null:
+		m.albedo_texture = texture
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	m.roughness = 1.0
+	node.material_override = m
+	node.position = pos
+	_owner.add_child(node)
+	return node
+
+
+func _props_office(props: Array) -> void:
+	for prop in props:
+		var kind := String(prop[0])
+		var w := float(prop[3])
+		var h := float(prop[4])
+		var cx := (float(prop[1]) + w * 0.5) / PPU
+		var cz := (float(prop[2]) + h * 0.5) / PPU
+		var height: float = OFFICE_PROP_H.get(kind, 0.6)
+		box(Vector3(w / PPU, height, h / PPU), PLYWOOD_DARK, Vector3(cx, height * 0.5, cz))
+		var texture: Texture2D = office_texture(kind + ".png")
+		if texture != null:
+			var node := _flat_quad(Vector2(w / PPU, h / PPU), Vector3(cx, height + 0.012, cz), texture)
+			node.material_override.roughness = 1.0
+
+
+## Monitors: a small case on top of its desk with a glowing screen quad.
+## Dead screens (role "") render the dark art and never glow.
+func _monitors_office(level: Dictionary, floor_index: int) -> void:
+	for entry in level.get("monitors", []):
+		var rect := Rect2(float(entry[0]), float(entry[1]), float(entry[2]), float(entry[3]))
+		var role := String(entry[4]) if entry.size() > 4 else "patrol"
+		var cx := (rect.position.x + rect.size.x * 0.5) / PPU
+		var cz := (rect.position.y + rect.size.y * 0.5) / PPU
+		var desk_h: float = OFFICE_PROP_H.get("desk", 0.62)
+		var case_h := 0.3
+		box(Vector3(rect.size.x / PPU, case_h, rect.size.y / PPU), MONITOR_CASE,
+			Vector3(cx, desk_h + case_h * 0.5, cz))
+		var alive := role != ""
+		var screen := _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
+			Vector3(cx, desk_h + case_h + 0.012, cz), null)
+		var glow := screen.material_override
+		glow.albedo_texture = office_texture("monitor.png")
+		glow.emission_enabled = true
+		glow.emission = MONITOR_GLOW
+		glow.emission_energy_multiplier = 1.4
+		var broken_m := StandardMaterial3D.new()
+		broken_m.albedo_texture = office_texture("monitor_broken.png")
+		broken_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		broken_m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		broken_m.roughness = 1.0
+		var dead_m := StandardMaterial3D.new()
+		dead_m.albedo_texture = office_texture("monitor_off.png")
+		dead_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dead_m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		dead_m.roughness = 1.0
+		if not alive:
+			screen.material_override = dead_m
+		_monitors.append({
+			"floor": floor_index, "rect": rect, "screen": screen,
+			"glow": glow, "broken": broken_m, "dead": dead_m,
+			"alive": alive, "start_alive": alive,
+		})
+
+
+func _save_points(saves: Array) -> void:
+	for save in saves:
+		var texture := office_texture("save_point.png")
+		if texture == null:
+			continue
+		var node := _flat_quad(Vector2(28.0 / PPU, 28.0 / PPU),
+			Vector3(float(save[0]) / PPU, 0.03, float(save[1]) / PPU), texture)
+
+
+## The square-spiral staircase: steps rising along the ring perimeter, plus
+## the solid core block inside the ring. One loop of the ring = one floor.
+func _stairs(level: Dictionary, pitch: float) -> void:
+	var shaft: Array = level.get("stairs", [])
+	if shaft.is_empty():
+		return
+	var inset := 24.0
+	var ring := Rect2(float(shaft[0]) + inset, float(shaft[1]) + inset,
+		float(shaft[2]) - inset * 2.0, float(shaft[3]) - inset * 2.0)
+	var perimeter := 2.0 * (ring.size.x + ring.size.y)
+	for i in STAIR_STEPS:
+		var arc := (float(i) + 0.5) / float(STAIR_STEPS) * perimeter
+		var point := _point_at_arc(ring, arc)
+		var t := arc / perimeter
+		var node := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(0.75, 0.1, 0.75)
+		node.mesh = mesh
+		node.material_override = mat(Color("3a414d"))
+		node.position = Vector3(point.x / PPU, t * pitch + 0.05, point.y / PPU)
+		_owner.add_child(node)
+	# The well core inside the ring, full segment height (stacks into a column).
+	var core := Rect2(ring.position + Vector2(6, 6), ring.size - Vector2(12, 12))
+	if core.has_area():
+		box(Vector3(core.size.x / PPU, pitch, core.size.y / PPU), OFFICE_WALL,
+			Vector3(core.get_center().x / PPU, pitch * 0.5, core.get_center().y / PPU))
+
+
+func _point_at_arc(ring: Rect2, arc: float) -> Vector2:
+	var perimeter := 2.0 * (ring.size.x + ring.size.y)
+	arc = fposmod(arc, perimeter)
+	if arc < ring.size.x:
+		return Vector2(ring.position.x + arc, ring.position.y)
+	arc -= ring.size.x
+	if arc < ring.size.y:
+		return Vector2(ring.end.x, ring.position.y + arc)
+	arc -= ring.size.y
+	if arc < ring.size.x:
+		return Vector2(ring.end.x - arc, ring.end.y)
+	arc -= ring.size.x
+	return Vector2(ring.position.x, ring.end.y - arc)
 
 
 func _lights(lights: Array) -> void:
-	var omni_left := MAX_OMNI
+	var omni_left := 4 if _office else MAX_OMNI
 	for light in lights:
 		var color := Color(light[2])
 		if omni_left > 0:
@@ -364,7 +753,7 @@ func _lights(lights: Array) -> void:
 			node.light_energy = 0.75
 			node.shadow_enabled = false
 			node.position = world_pos(Vector2(light[0], light[1]), 2.2)
-			add_child(node)
+			_owner.add_child(node)
 			omni_left -= 1
 
 
@@ -375,12 +764,22 @@ func _exit_pad(exit: Array) -> void:
 	open.position = center
 	closed.position = center
 	open.visible = false
-	add_child(open)
-	add_child(closed)
+	_owner.add_child(open)
+	_owner.add_child(closed)
 	_register_flat(open, 120.0)
 	_register_flat(closed, 120.0)
 	_exit_sprites = {"open": open, "closed": closed}
 	set_exit_open(false)
+
+
+func set_exit_open(open: bool) -> void:
+	if _exit_sprites.is_empty():
+		return
+	if _exit_open == open:
+		return
+	_exit_open = open
+	_exit_sprites.get("open", null).visible = open
+	_exit_sprites.get("closed", null).visible = not open
 
 
 func _register_flat(sprite: Sprite3D, height_px: float) -> void:

@@ -20,6 +20,9 @@ const CURSOR_SIZE := 32
 const CURSOR_COLOR := Color("f34e91")
 
 var _score: Label
+var _floor_label: Label
+var _card_master: Label
+var _card_stair: Label
 var _ammo: Label
 var _weapon_name: Label
 var _last_weapon := -1
@@ -48,8 +51,34 @@ func _ready() -> void:
 	add_child(root)
 	_build_weapon_block(root)
 	_build_score(root)
+	_build_floor(root)
 	_build_notice(root)
 	_build_hint(root)
+
+
+## Floor indicator top-centre + the two card states under the score: the
+## floor pass (the kitchen master card) and the stair card.
+func _build_floor(root: Control) -> void:
+	_floor_label = ThemeLib.sans_label("ЭТАЖ 3", 16, Color(1, 1, 1, 0.8))
+	_floor_label.name = "Floor"
+	_floor_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_floor_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_floor_label.offset_top = 16
+	_floor_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_floor_label)
+	var box := _score.get_parent() as VBoxContainer
+	var cards := HBoxContainer.new()
+	cards.name = "Cards"
+	cards.alignment = BoxContainer.ALIGNMENT_END
+	cards.add_theme_constant_override("separation", 10)
+	cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(cards)
+	_card_master = ThemeLib.sans_label("ПРОПУСК", 13, ThemeLib.COLORS["dim"])
+	_card_master.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cards.add_child(_card_master)
+	_card_stair = ThemeLib.sans_label("ЛЕСТНИЦА", 13, ThemeLib.COLORS["dim"])
+	_card_stair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cards.add_child(_card_stair)
 
 
 func _slot_style(selected: bool) -> StyleBoxFlat:
@@ -241,6 +270,14 @@ func _crosshair_texture() -> ImageTexture:
 func update_state(state: Dictionary) -> void:
 	var mode := int(state.get("mode", 0))
 	_score.text = "%06d" % int(state.get("score", 0))
+	var floor_number := int(state.get("floor", 0))
+	if floor_number > 0:
+		_floor_label.text = "ЭТАЖ %d" % floor_number
+	var cards: Dictionary = state.get("cards", {})
+	_card_master.add_theme_color_override("font_color",
+		ThemeLib.COLORS["amber"] if bool(cards.get("master", false)) else ThemeLib.COLORS["dim"])
+	_card_stair.add_theme_color_override("font_color",
+		Color("59f7d2") if bool(cards.get("stair", false)) else ThemeLib.COLORS["dim"])
 	var index := clampi(int(state.get("weapon_index", 0)), 0, 2)
 	if index != _last_weapon:
 		if _last_weapon != -1:
