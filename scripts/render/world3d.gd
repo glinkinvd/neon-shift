@@ -259,6 +259,22 @@ func _build_fixtures() -> void:
 		_fixtures[_fixture_key(rect[0], rect[1], rect[2], rect[3])] = {"intact": intact, "broken": broken}
 
 
+## Per-kind volume heights, world units. The perspective camera leans
+## taller volumes harder at the screen edges — walls are 2.75 — so the
+## ordering is: crates < bench ≈ table ≈ sofa < fountain < booth <
+## lamp < tree < walls.
+const PROP_HEIGHTS := {
+	"crate": 0.55,
+	"bench": 0.65,
+	"table": 0.7,
+	"sofa": 0.7,
+	"fountain": 0.9,
+	"booth": 1.3,
+	"lamp": 1.6,
+	"tree": 2.3,
+}
+
+
 func _props(props: Array) -> void:
 	var baked: Dictionary = {}
 	for entry in sprites.manifest.props:
@@ -268,10 +284,29 @@ func _props(props: Array) -> void:
 		if not baked.has(i):
 			continue
 		var entry: Dictionary = baked[i]
-		var sprite := sprites.make_flat(entry.file, 2)
-		sprite.position = Vector3((prop[1] + prop[3] * 0.5) / PPU, PROP_Y, (prop[2] + prop[4] * 0.5) / PPU)
-		add_child(sprite)
-		_register_flat(sprite, entry.ph)
+		# Volumetric like the walls: a box carrying the prop art on its
+		# top face, so the parallax leans props along with the walls.
+		# Heights are per kind (prop[0]) and proportionate to each other.
+		var x := float(prop[1])
+		var y := float(prop[2])
+		var w := float(prop[3])
+		var h := float(prop[4])
+		var cx := (x + w * 0.5) / PPU
+		var cz := (y + h * 0.5) / PPU
+		var height: float = PROP_HEIGHTS.get(String(prop[0]), 0.6)
+		box(Vector3(w / PPU, height, h / PPU), WALL_COLOR, Vector3(cx, height * 0.5, cz))
+		var node := MeshInstance3D.new()
+		var mesh := PlaneMesh.new()
+		mesh.size = Vector2(w / PPU, h / PPU)
+		node.mesh = mesh
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = sprites.tight_texture(entry.file)
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		m.roughness = 1.0
+		node.material_override = m
+		node.position = Vector3(cx, height + 0.012, cz)
+		add_child(node)
 
 
 func _lights(lights: Array) -> void:

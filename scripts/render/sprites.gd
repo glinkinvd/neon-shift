@@ -34,6 +34,22 @@ func crop_image(file: String, region: Rect2i) -> ImageTexture:
 	return ImageTexture.create_from_image(image.get_region(region))
 
 
+## The art cropped to its opaque pixels — transparent canvas margins
+## would render as black on an opaque volume top face.
+func tight_texture(file: String) -> Texture2D:
+	var source := texture(file) as Texture2D
+	var image := source.get_image()
+	if image == null:
+		return source
+	var rect := image.get_used_rect()
+	if rect.size.x <= 0 or rect.size.y <= 0:
+		return source
+	var atlas := AtlasTexture.new()
+	atlas.atlas = source
+	atlas.region = Rect2(rect)
+	return atlas
+
+
 static func char_name(type: String, weapon: String, phase: int) -> String:
 	return "%s:%s:p%d" % [type, weapon, posmod(phase, PHASES)]
 
