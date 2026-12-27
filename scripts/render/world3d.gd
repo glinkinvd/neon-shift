@@ -260,7 +260,7 @@ func _build_fixtures() -> void:
 			box(Vector3(w / PPU, WALL_H, h / PPU), WALL_COLOR, Vector3(cx, WALL_H * 0.5, cz))
 		var top := _fixture_top(
 			Vector2(float(pair.intact.pw) / PPU, float(pair.intact.ph) / PPU),
-			Vector3(cx, WALL_H + 0.012, cz), String(pair.intact.file), glass)
+			Vector3(cx, WALL_H + 0.012, cz), String(pair.intact.file))
 		_fixtures[_fixture_key(rect[0], rect[1], rect[2], rect[3])] = {
 			"mat": top.material_override,
 			"intact": sprites.texture(String(pair.intact.file)),
@@ -268,18 +268,21 @@ func _build_fixtures() -> void:
 		}
 
 
-func _fixture_top(size: Vector2, pos: Vector3, file: String, glass: bool) -> MeshInstance3D:
+## The top face is always alpha-blended: the broken art is scattered
+## debris on a transparent canvas, and an opaque face would render that
+## canvas black. On a door the transparency reveals the dark box beneath
+## (an open doorway with fragments); on glass it reveals the floor.
+func _fixture_top(size: Vector2, pos: Vector3, file: String) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := PlaneMesh.new()
 	mesh.size = size
 	node.mesh = mesh
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = sprites.texture(file)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	m.roughness = 1.0
-	if glass:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	node.material_override = m
 	node.position = pos
 	add_child(node)
