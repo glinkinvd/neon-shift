@@ -8,6 +8,7 @@ extends SceneTree
 
 const Campaign := preload("res://scripts/sim/campaign.gd")
 const CampaignData := preload("res://data/office/campaign.gd")
+const GeometryLib := preload("res://scripts/sim/geometry.gd")
 
 const DT := 1.0 / 60.0
 
@@ -67,6 +68,16 @@ func _initialize() -> void:
 	if session.active != 2 or session.floor_number != 3:
 		print("OFFICE FAIL: start floor %d" % session.active)
 		failures += 1
+
+	# 1b) Nobody may spawn inside a wall or prop: a spawn inside a solid
+	# jams the actor forever (the "invisible character" bug).
+	if session.geometry.solid(session.player.position, GeometryLib.RADIUS):
+		print("OFFICE FAIL: player spawns inside a solid at %s" % session.player.position)
+		failures += 1
+	for spawn in session.level.guards:
+		if session.geometry.solid(GeometryLib.point(spawn), GeometryLib.RADIUS):
+			print("OFFICE FAIL: guard spawns inside a solid: %s" % str(spawn))
+			failures += 1
 
 	# 2) Climb: steer along the stairwell ring's tangent — a real walk around
 	# the spiral; crossing the ring seam switches floors.

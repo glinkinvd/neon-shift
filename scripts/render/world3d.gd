@@ -563,23 +563,27 @@ func _build_office_fixtures(level: Dictionary, floor_index: int) -> void:
 		var w := float(door[2])
 		var h := float(door[3])
 		var lock := String(door[4]) if door.size() > 4 else ""
-		_office_fixture(Rect2(x, y, w, h), floor_index, "door", lock)
+		# An optional art tag overrides the lock-based panel choice (the
+		# start floor's stair door is unlocked but must still read as one).
+		var art := String(door[5]) if door.size() > 5 else ""
+		_office_fixture(Rect2(x, y, w, h), floor_index, "door", lock, art)
 	for glass in level.glass:
 		_office_fixture(Rect2(float(glass[0]), float(glass[1]), float(glass[2]), float(glass[3])),
-			floor_index, "glass", "")
+			floor_index, "glass", "", "")
 
 
-func _office_fixture(rect: Rect2, floor_index: int, kind: String, lock: String) -> void:
+func _office_fixture(rect: Rect2, floor_index: int, kind: String, lock: String, art := "") -> void:
 	var cx := (rect.position.x + rect.size.x * 0.5) / PPU
 	var cz := (rect.position.y + rect.size.y * 0.5) / PPU
 	var box_node: MeshInstance3D = null
 	var top: MeshInstance3D
 	var m: StandardMaterial3D
 	if kind == "door":
+		var file: String = DOOR_ART.get(art, "") if art != "" else DOOR_ART.get(lock, "door_office.png")
 		box_node = box(Vector3(rect.size.x / PPU, WALL_H, rect.size.y / PPU), OFFICE_WALL,
 			Vector3(cx, WALL_H * 0.5, cz))
 		top = _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
-			Vector3(cx, WALL_H + 0.012, cz), office_texture(DOOR_ART.get(lock, "door_office.png")))
+			Vector3(cx, WALL_H + 0.012, cz), office_texture(file))
 		m = top.material_override
 	else:
 		# Glass: a floating see-through pane, no box — the sim lets vision
@@ -652,6 +656,8 @@ func _props_office(props: Array) -> void:
 
 
 ## Monitors: a small case on top of its desk with a glowing screen quad.
+## The sim rect is the whole desk (a shot into the desk kills the screen),
+## but the render is the monitor art size — not a slab over the desk.
 ## Dead screens (role "") render the dark art and never glow.
 func _monitors_office(level: Dictionary, floor_index: int) -> void:
 	for entry in level.get("monitors", []):
@@ -661,10 +667,11 @@ func _monitors_office(level: Dictionary, floor_index: int) -> void:
 		var cz := (rect.position.y + rect.size.y * 0.5) / PPU
 		var desk_h: float = OFFICE_PROP_H.get("desk", 0.62)
 		var case_h := 0.3
-		box(Vector3(rect.size.x / PPU, case_h, rect.size.y / PPU), MONITOR_CASE,
+		var case_size := Vector2(36.0 / PPU, 28.0 / PPU)
+		box(Vector3(case_size.x, case_h, case_size.y), MONITOR_CASE,
 			Vector3(cx, desk_h + case_h * 0.5, cz))
 		var alive := role != ""
-		var screen := _flat_quad(Vector2(rect.size.x / PPU, rect.size.y / PPU),
+		var screen := _flat_quad(case_size,
 			Vector3(cx, desk_h + case_h + 0.012, cz), null)
 		var glow := screen.material_override
 		glow.albedo_texture = office_texture("monitor.png")
