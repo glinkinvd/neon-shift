@@ -448,10 +448,9 @@ func _notification(what: int) -> void:
 func _hud_state() -> Dictionary:
 	var spec: Dictionary = Weapons.SPECS[sim.player.weapon]
 	var stock: Dictionary = sim.player.inventory[sim.player.weapon]
-	var index: int = Weapons.IDS.find(sim.player.weapon)
 	return {
 		"mode": sim.mode,
-		"weapon_index": index,
+		"weapon": sim.player.weapon,
 		"capacity": spec.capacity,
 		"loaded": stock.loaded,
 		"reserve": stock.reserve,

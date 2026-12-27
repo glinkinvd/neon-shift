@@ -358,14 +358,13 @@ func _update_player(delta: float) -> void:
 
 
 func _equip(index: int) -> void:
-	var id: String = Weapons.IDS[index]
-	if player.weapon == id:
+	# Keys 1..3 address the OWNED order (shotgun first); an index beyond
+	# the owned list is a slot that does not exist yet — ignored silently.
+	var owned: Array = player.owned
+	if index < 0 or index >= owned.size():
 		return
-	# Locked slots refuse to switch and say so over the hero.
-	if not (player.owned as Array).has(id):
-		_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
-			"text": "СЛОТ ЗАКРЫТ"})
-		_emit({"type": "sound", "name": "empty"})
+	var id: String = String(owned[index])
+	if player.weapon == id:
 		return
 	player.weapon = id
 	player.reload_left = 0.0

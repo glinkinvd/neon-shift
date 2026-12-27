@@ -15,8 +15,9 @@ const RELOAD_BAR_WIDTH := 120.0
 const RELOAD_BAR_HEIGHT := 5.0
 const HINT_TIME := 4.0
 const IDLE_TINT := Color(0.5, 0.53, 0.6, 0.55)
-const LOCKED_TINT := Color(0.16, 0.16, 0.2, 0.9)
-const FILES := ["w_glock.png", "w_mossberg.png", "w_p90.png"]
+const WEAPON_FILES := {
+	"glock": "w_glock.png", "mossberg": "w_mossberg.png", "p90": "w_p90.png",
+}
 const CURSOR_SIZE := 32
 const CURSOR_COLOR := Color("f34e91")
 
@@ -27,15 +28,15 @@ var _card_master: Label
 var _card_stair: Label
 var _ammo: Label
 var _weapon_name: Label
-var _last_weapon := -1
+var _last_weapon := ""
 var _name_start := -1
 var _reload_box: VBoxContainer
 var _reload_fill: ColorRect
 var _panels: Array[Panel] = []
 var _icons: Array[TextureRect] = []
-var _slot_locked: Array[Label] = []
+var _digits: Array[Label] = []
+var _icon_cache: Dictionary = {}
 var _slot_styles: Dictionary = {}
-var _selected := 0
 var _notice: Label
 var _hint: Label
 var _hint_start := 0
@@ -99,7 +100,12 @@ func _slot_style(selected: bool) -> StyleBoxFlat:
 
 ## The baked weapon canvases carry transparent side padding; cropping
 ## to the opaque rect makes the gun itself fill the slot.
+## The baked weapon canvases carry transparent side padding; cropping
+## to the opaque rect makes the gun itself fill the slot. Cached: this
+## runs per frame while slots follow the owned-weapon list.
 func _icon_texture(file: String) -> Texture2D:
+	if _icon_cache.has(file):
+		return _icon_cache[file]
 	var source := load("res://assets/sprites/" + file) as Texture2D
 	var image := source.get_image()
 	if image == null:
@@ -110,6 +116,7 @@ func _icon_texture(file: String) -> Texture2D:
 	var atlas := AtlasTexture.new()
 	atlas.atlas = source
 	atlas.region = Rect2(rect)
+	_icon_cache[file] = atlas
 	return atlas
 
 
@@ -142,7 +149,8 @@ func _build_weapon_block(root: Control) -> void:
 		_panels.append(panel)
 		var icon := TextureRect.new()
 		icon.name = "Icon"
-		icon.texture = _icon_texture(FILES[index])
+		icon.texture = null
+		icon.visible = false
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -150,7 +158,7 @@ func _build_weapon_block(root: Control) -> void:
 		icon.offset_top = SLOT_MARGIN
 		icon.offset_right = -SLOT_MARGIN
 		icon.offset_bottom = -SLOT_MARGIN
-		icon.modulate = IDLE_TINT if index != 0 else Color.WHITE
+		icon.modulate = Color.WHITE
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(icon)
 		_icons.append(icon)
@@ -161,18 +169,9 @@ func _build_weapon_block(root: Control) -> void:
 		digit.offset_top = 1
 		digit.offset_bottom = 15
 		digit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		digit.visible = false
 		slot.add_child(digit)
-		# Locked slots (vending purchases) dim the icon and flag themselves.
-		var locked := ThemeLib.sans_label("ЗАКР.", 10, ThemeLib.COLORS["red"])
-		locked.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-		locked.offset_left = -36
-		locked.offset_right = -2
-		locked.offset_top = -16
-		locked.offset_bottom = -2
-		locked.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		locked.visible = false
-		slot.add_child(locked)
-		_slot_locked.append(locked)
+		_digits.append(digit)
 	_ammo = ThemeLib.sans_label("10 / 12", 22, Color.WHITE)
 	_ammo.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	box.add_child(_ammo)
@@ -295,24 +294,32 @@ func update_state(state: Dictionary) -> void:
 		ThemeLib.COLORS["amber"] if bool(cards.get("master", false)) else ThemeLib.COLORS["dim"])
 	_card_stair.add_theme_color_override("font_color",
 		Color("59f7d2") if bool(cards.get("stair", false)) else ThemeLib.COLORS["dim"])
-	var index := clampi(int(state.get("weapon_index", 0)), 0, 2)
-	if index != _last_weapon:
-		if _last_weapon != -1:
-			_weapon_name.text = str(Weapons.NAMES[Weapons.IDS[index]])
+	# Slots follow the OWNED-weapon order: the shotgun is slot 1, purchases
+	# take the next slots, and slots that do not exist yet are not drawn.
+	var owned: Array = state.get("owned", ["mossberg"])
+	var weapon := String(state.get("weapon", "mossberg"))
+	var selected_slot := owned.find(weapon)
+	if selected_slot < 0:
+		selected_slot = 0
+	_tokens.text = "ТОКЕНЫ %03d" % int(state.get("tokens", 0))
+	if weapon != _last_weapon:
+		if _last_weapon != "":
+			_weapon_name.text = str(Weapons.NAMES.get(weapon, weapon))
 			_weapon_name.visible = true
 			_name_start = Time.get_ticks_msec()
-		_last_weapon = index
-	var owned: Array = state.get("owned", ["glock", "mossberg", "p90"])
-	_tokens.text = "ТОКЕНЫ %03d" % int(state.get("tokens", 0))
-	if index != _selected:
-		_selected = index
+		_last_weapon = weapon
 	for slot in 3:
-		var selected := slot == _selected
-		var has: bool = owned.has(Weapons.IDS[slot])
-		_panels[slot].add_theme_stylebox_override("panel", _slot_styles[selected])
-		_slot_locked[slot].visible = not has
-		_icons[slot].modulate = LOCKED_TINT if not has \
-			else (Color.WHITE if selected else IDLE_TINT)
+		var has := slot < owned.size()
+		_panels[slot].visible = has
+		_icons[slot].visible = has
+		_digits[slot].visible = has
+		if has:
+			var id := String(owned[slot])
+			var is_selected := slot == selected_slot
+			_panels[slot].add_theme_stylebox_override("panel", _slot_styles[is_selected])
+			_icons[slot].texture = _icon_texture(WEAPON_FILES[id])
+			_icons[slot].modulate = Color.WHITE if is_selected else IDLE_TINT
+			_digits[slot].text = str(slot + 1)
 	var loaded := int(state.get("loaded", 0))
 	var reserve := int(state.get("reserve", 0))
 	var capacity := int(state.get("capacity", 0))

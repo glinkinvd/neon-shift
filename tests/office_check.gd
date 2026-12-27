@@ -79,14 +79,14 @@ func _initialize() -> void:
 			print("OFFICE FAIL: guard spawns inside a solid: %s" % str(spawn))
 			failures += 1
 
-	# 1c) The campaign starts shotgun-only: locked slots refuse to switch.
+	# 1c) The campaign starts shotgun-only: keys beyond ownership are dead.
 	session.submit_action(Campaign.Action.EQUIP_2, 0.0)
 	session.advance(DT)
 	if session.player.weapon != "mossberg":
-		print("OFFICE FAIL: locked slot switched weapons")
+		print("OFFICE FAIL: unowned slot switched weapons")
 		failures += 1
-	if (session.player.owned as Array).has("p90"):
-		print("OFFICE FAIL: p90 owned at start")
+	if (session.player.owned as Array) != ["mossberg"]:
+		print("OFFICE FAIL: owned wrong at start: %s" % str(session.player.owned))
 		failures += 1
 
 	# 2) Climb: steer along the stairwell ring's tangent — a real walk around
