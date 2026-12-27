@@ -534,6 +534,38 @@ func _grab(pool: Array) -> Dictionary:
 	return oldest
 
 
+## Expire every pooled effect — the level restart must not keep blood
+## decals, shards or casings from the previous run.
+func reset() -> void:
+	_warmup_left = 0
+	for bullet in _bullets:
+		(bullet["node"] as MeshInstance3D).visible = false
+	for quad in _quads:
+		quad["age"] = quad["life"]
+		(quad["node"] as MeshInstance3D).visible = false
+	for casing in _casings:
+		casing["age"] = casing["life"]
+		casing["vel"] = Vector3.ZERO
+		(casing["node"] as MeshInstance3D).visible = false
+	for burst in _sparks:
+		burst["age"] = burst["life"]
+		burst.node.emitting = false
+		burst.node.visible = false
+	for decal in _decals:
+		decal["age"] = decal["life"]
+		(decal["node"] as MeshInstance3D).visible = false
+	for shard in _shards:
+		shard["age"] = shard["life"]
+		shard["vel"] = Vector3.ZERO
+		(shard["node"] as MeshInstance3D).visible = false
+	for float_item in _floats:
+		float_item["age"] = float_item["life"]
+		(float_item["node"] as Label3D).visible = false
+	for ring in _rings:
+		ring["age"] = ring["life"]
+		(ring["node"] as MeshInstance3D).visible = false
+
+
 func _update_quads(delta: float) -> void:
 	for quad in _quads:
 		if quad.age >= quad.life:

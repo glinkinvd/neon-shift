@@ -114,6 +114,17 @@ func set_exit_open(open: bool) -> void:
 	_exit_sprites.get("closed", null).visible = not open
 
 
+## Restore every breakable fixture to its intact art and close the exit
+## pad. The sim rebuilds its geometry on restart — the world sprites
+## must match, or doors stay visually broken while their hitboxes are
+## back (reported after a ЗАНОВО from the death screen).
+func reset_dynamic() -> void:
+	for pair in _fixtures.values():
+		(pair["intact"] as Sprite3D).visible = true
+		(pair["broken"] as Sprite3D).visible = false
+	set_exit_open(false)
+
+
 ## Toggle the cardboard-theatre mode used by the side camera: flat floor
 ## sprites stand up and face the camera.
 func set_side_view(on: bool) -> void:

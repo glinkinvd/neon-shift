@@ -117,6 +117,7 @@ func _load() -> void:
 			"weapon": role.weapon, "charge": 0.0, "recoil": 0.0, "index": index,
 			"cooldown": 0.0, "stunned": 0.0, "memory": 0.0, "reaction": 0.0,
 			"last_known": null, "dodge": 1.0 if index % 2 else -1.0,
+			"stuck": 0.0, "last": Geometry.point(spawn),
 			"patrol_step": 0, "patrol_wait": 0.4 + index % 3 * 0.32,
 			"patrol_point": null, "patrol_heading": null,
 			"cover": null, "cover_time": 0.0, "burst_left": 0, "burst_delay": 0.0,
@@ -714,6 +715,17 @@ func _open_for_guard(guard: Dictionary, target: Vector2) -> void:
 func _follow(guard: Dictionary, target: Variant, delta: float, speed: float) -> void:
 	if target == null or guard.position.distance_to(target) < 3.0:
 		return
+	# Anti-stuck: a corner slide can pin a guard against a wall vertex
+	# while its route is perfectly valid; after a beat of no progress,
+	# sidestep perpendicular until the slide carries it around.
+	if guard.position.distance_squared_to(guard.last) < 0.25:
+		guard.stuck += delta
+	else:
+		guard.stuck = 0.0
+		guard.last = guard.position
+	if guard.stuck > 0.3:
+		_sidestep(guard, target as Vector2, delta, speed)
+		return
 	if geometry.can_move_direct(guard.position, target):
 		_walk(guard, target, delta, speed)
 		return
@@ -737,6 +749,24 @@ func _follow(guard: Dictionary, target: Variant, delta: float, speed: float) -> 
 		_walk(guard, center, delta, speed)
 	else:
 		_walk(guard, waypoint, delta, speed)
+
+
+## Slide around a corner: walk perpendicular to the blocked heading,
+## choosing the side whose neighbour cell is open; fall back to the
+## guard's own cell centre when both sides are pinched.
+func _sidestep(guard: Dictionary, target: Vector2, delta: float, speed: float) -> void:
+	var dir: Vector2 = target - guard.position
+	if dir == Vector2.ZERO:
+		return
+	var perp := Vector2(dir.y, -dir.x).normalized()
+	var side := 1.0
+	if not geometry.open_cells[geometry.cell_at(guard.position + perp * Geometry.CELL)]:
+		side = -1.0
+	var slide: Vector2 = guard.position + perp * side * Geometry.CELL
+	if geometry.can_move_direct(guard.position, slide):
+		_walk(guard, slide, delta, speed)
+	else:
+		_walk(guard, geometry.cell_point(geometry.cell_at(guard.position)), delta, speed)
 
 
 func _patrol(guard: Dictionary, delta: float) -> void:

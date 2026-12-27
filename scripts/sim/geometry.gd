@@ -99,14 +99,29 @@ func _refresh_cell(cell: int) -> void:
 
 func _link_cell(cell: int) -> void:
 	var adjacent := PackedInt32Array()
-	if cell >= cols and open_cells[cell - cols]:
+	var north := cell >= cols and open_cells[cell - cols]
+	var south := cell < cells - cols and open_cells[cell + cols]
+	var west := cell % cols > 0 and open_cells[cell - 1]
+	var east := cell % cols < cols - 1 and open_cells[cell + 1]
+	if north:
 		adjacent.append(cell - cols)
-	if cell < cells - cols and open_cells[cell + cols]:
+	if south:
 		adjacent.append(cell + cols)
-	if cell % cols > 0 and open_cells[cell - 1]:
+	if west:
 		adjacent.append(cell - 1)
-	if cell % cols < cols - 1 and open_cells[cell + 1]:
+	if east:
 		adjacent.append(cell + 1)
+	# Diagonal steps need both orthogonal neighbours open, otherwise the
+	# straight line between the cell centres clips the obstacle corner —
+	# the classic stuck-on-a-corner artifact of 4-way grids.
+	if north and west and open_cells[cell - cols - 1]:
+		adjacent.append(cell - cols - 1)
+	if north and east and open_cells[cell - cols + 1]:
+		adjacent.append(cell - cols + 1)
+	if south and west and open_cells[cell + cols - 1]:
+		adjacent.append(cell + cols - 1)
+	if south and east and open_cells[cell + cols + 1]:
+		adjacent.append(cell + cols + 1)
 	links[cell] = adjacent
 
 

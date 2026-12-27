@@ -316,6 +316,11 @@ func _on_restart() -> void:
 	_freeze = 0.0
 	_notice = ""
 	_auto_reload = false
+	# The sim rebuilds its geometry fresh; the world sprites and pooled
+	# effects must match, or broken doors keep their art while their
+	# hitboxes are whole again.
+	world.reset_dynamic()
+	effects.reset()
 	_snap_camera()
 
 
