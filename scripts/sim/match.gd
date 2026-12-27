@@ -117,7 +117,7 @@ func _load() -> void:
 			"weapon": role.weapon, "charge": 0.0, "recoil": 0.0, "index": index,
 			"cooldown": 0.0, "stunned": 0.0, "memory": 0.0, "reaction": 0.0,
 			"last_known": null, "dodge": 1.0 if index % 2 else -1.0,
-			"stuck": 0.0, "last": Geometry.point(spawn),
+			"stuck": 0.0, "last": Geometry.point(spawn), "last_dist": -1.0,
 			"patrol_step": 0, "patrol_wait": 0.4 + index % 3 * 0.32,
 			"patrol_point": null, "patrol_heading": null,
 			"cover": null, "cover_time": 0.0, "burst_left": 0, "burst_delay": 0.0,
@@ -715,18 +715,20 @@ func _open_for_guard(guard: Dictionary, target: Vector2) -> void:
 func _follow(guard: Dictionary, target: Variant, delta: float, speed: float) -> void:
 	if target == null or guard.position.distance_to(target) < 3.0:
 		return
-	# Anti-stuck: a corner slide can pin a guard against a wall vertex
-	# while its route is perfectly valid; after a beat of no progress,
-	# sidestep perpendicular until the slide carries it around.
-	if guard.position.distance_squared_to(guard.last) < 0.25:
+	# Anti-stuck, measured as progress: a guard pinned against a wall
+	# vertex still MOVES (it slides back and forth), so raw motion is not
+	# the signal — closing the distance to the target is. After 0.4 s of
+	# no approach, sidestep perpendicular until progress resumes.
+	var dist: float = guard.position.distance_to(target)
+	if guard.last_dist >= 0.0 and dist > guard.last_dist - 0.5:
 		guard.stuck += delta
 	else:
 		guard.stuck = 0.0
-		guard.last = guard.position
-	if guard.stuck > 0.3:
+	guard.last_dist = dist
+	if guard.stuck > 0.4 and dist > 20.0:
 		_sidestep(guard, target as Vector2, delta, speed)
 		return
-	if geometry.can_move_direct(guard.position, target):
+	if geometry.can_walk_direct(guard.position, target):
 		_walk(guard, target, delta, speed)
 		return
 	var flow := geometry.flow_to(target, geometry.cell_at(guard.position))
@@ -743,9 +745,17 @@ func _follow(guard: Dictionary, target: Variant, delta: float, speed: float) -> 
 		_walk(guard, target, delta, speed)
 		return
 	var waypoint: Vector2 = geometry.cell_point(step)
+	# Path smoothing: when the cell after next is a clear straight run,
+	# head there instead of stepping through the corner cell — guards
+	# stop zig-zagging through every grid corner.
+	var next_step: int = flow[step]
+	if next_step >= 0 and next_step != current:
+		var ahead: Vector2 = geometry.cell_point(next_step)
+		if geometry.can_walk_direct(guard.position, ahead):
+			waypoint = ahead
 	var center: Vector2 = geometry.cell_point(current)
 	if geometry.open_cells[current] and guard.position.distance_to(center) > 3.0 \
-			and not geometry.can_move_direct(guard.position, waypoint):
+			and not geometry.can_walk_direct(guard.position, waypoint):
 		_walk(guard, center, delta, speed)
 	else:
 		_walk(guard, waypoint, delta, speed)
@@ -763,7 +773,7 @@ func _sidestep(guard: Dictionary, target: Vector2, delta: float, speed: float) -
 	if not geometry.open_cells[geometry.cell_at(guard.position + perp * Geometry.CELL)]:
 		side = -1.0
 	var slide: Vector2 = guard.position + perp * side * Geometry.CELL
-	if geometry.can_move_direct(guard.position, slide):
+	if geometry.can_walk_direct(guard.position, slide):
 		_walk(guard, slide, delta, speed)
 	else:
 		_walk(guard, geometry.cell_point(geometry.cell_at(guard.position)), delta, speed)

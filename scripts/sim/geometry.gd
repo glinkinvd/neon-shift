@@ -230,6 +230,21 @@ func can_move_direct(from: Vector2, to: Vector2) -> bool:
 	return visible(from, to) and not solid(from, RADIUS) and not solid(to, RADIUS)
 
 
+## Whether a straight run keeps the actor's body clear of obstacles —
+## unlike visible(), which tests the bare segment line and happily sends
+## a 10 px body grazing a corner it will then bump into and stall on.
+func can_walk_direct(from: Vector2, to: Vector2) -> bool:
+	var delta := to - from
+	var length := delta.length()
+	if length < 0.001:
+		return not solid(from, RADIUS - 1.0)
+	var steps := maxi(int(length / (CELL * 0.5)), 1)
+	for i in steps + 1:
+		if solid(from + delta * (float(i) / steps), RADIUS - 1.0):
+			return false
+	return true
+
+
 ## Breadth-first flow field towards `destination`, cached per target cell.
 ## When `stop_at` (a cell index) is labelled the search stops early: the
 ## chain from that cell back to the destination is already complete, which
