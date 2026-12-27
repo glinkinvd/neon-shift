@@ -81,20 +81,22 @@ func _ready() -> void:
 	_terminal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_terminal.offset_left = 18
 	_terminal.offset_top = 14
-	_terminal.offset_right = -18
+	_terminal.offset_right = -MONITOR_W * 0.42
 	_terminal.offset_bottom = -14
-	_terminal.add_theme_font_size_override("normal_font_size", 17)
+	_terminal.add_theme_font_size_override("normal_font_size", 15)
 	_terminal.add_theme_color_override("default_color", Color("9fdcea"))
 	_monitor.add_child(_terminal)
 	_face = TextureRect.new()
 	_face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	# The AI owns the right column of the monitor; the terminal never
+	# overlaps it.
 	_face.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_face.offset_left = MONITOR_W * 0.28
-	_face.offset_top = MONITOR_H * 0.12
-	_face.offset_right = -MONITOR_W * 0.06
-	_face.offset_bottom = -MONITOR_H * 0.1
+	_face.offset_left = MONITOR_W * 0.60
+	_face.offset_top = MONITOR_H * 0.16
+	_face.offset_right = -MONITOR_W * 0.05
+	_face.offset_bottom = -MONITOR_H * 0.14
 	_face.visible = false
 	_face.modulate = Color(1, 1, 1, 0)
 	_monitor.add_child(_face)

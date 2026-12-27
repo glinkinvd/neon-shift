@@ -11,6 +11,51 @@ const CampaignData := preload("res://data/office/campaign.gd")
 
 const DT := 1.0 / 60.0
 
+# The stairwell ring of the placeholder floors: shaft [1320,20,100,280]
+# shrunk by the campaign's 24 px inset.
+const RING := Rect2(1344, 44, 52, 232)
+
+
+## Tangent of the ring at the player's projected point — the walking
+## direction that follows the spiral (negate it to descend).
+func _ring_tangent(position: Vector2) -> Vector2:
+	var c := position.clamp(RING.position, RING.end)
+	var left := c.x - RING.position.x
+	var right := RING.end.x - c.x
+	var top := c.y - RING.position.y
+	var bottom := RING.end.y - c.y
+	var m := minf(minf(left, right), minf(top, bottom))
+	var q := Vector2(c.x, RING.position.y) if m == top else (
+		Vector2(c.x, RING.end.y) if m == bottom else (
+		Vector2(RING.position.x, c.y) if m == left else Vector2(RING.end.x, c.y)))
+	var next_point := _ring_point(_arc_of(q) + 2.0)
+	return (next_point - q).normalized()
+
+
+func _arc_of(p: Vector2) -> float:
+	if p.y <= RING.position.y + 0.5:
+		return p.x - RING.position.x
+	if p.x >= RING.end.x - 0.5:
+		return RING.size.x + (p.y - RING.position.y)
+	if p.y >= RING.end.y - 0.5:
+		return RING.size.x + RING.size.y + (RING.end.x - p.x)
+	return RING.size.x + RING.size.y + RING.size.x + (RING.end.y - p.y)
+
+
+func _ring_point(arc: float) -> Vector2:
+	var perimeter := 2.0 * (RING.size.x + RING.size.y)
+	arc = fposmod(arc, perimeter)
+	if arc < RING.size.x:
+		return Vector2(RING.position.x + arc, RING.position.y)
+	arc -= RING.size.x
+	if arc < RING.size.y:
+		return Vector2(RING.end.x, RING.position.y + arc)
+	arc -= RING.size.y
+	if arc < RING.size.x:
+		return Vector2(RING.end.x - arc, RING.end.y)
+	arc -= RING.size.x
+	return Vector2(RING.position.x, RING.end.y - arc)
+
 
 func _initialize() -> void:
 	var session: RefCounted = Campaign.new(CampaignData.build())
@@ -23,14 +68,16 @@ func _initialize() -> void:
 		print("OFFICE FAIL: start floor %d" % session.active)
 		failures += 1
 
-	# 2) Climb: walk the stairwell ring; crossing the seam switches floors.
+	# 2) Climb: steer along the stairwell ring's tangent — a real walk around
+	# the spiral; crossing the ring seam switches floors.
 	session.player.position = Vector2(1344, 230)
 	session.set_local_input(Vector2(0, -1), -PI / 2.0, false)
 	session.advance(DT)  # initializes the ring parameter
 	var switched := false
 	var last_z: float = session.player_world_z()
 	var monotonic := true
-	for i in 600:
+	for i in 900:
+		session.set_local_input(_ring_tangent(session.player.position), -PI / 2.0, false)
 		session.advance(DT)
 		var z: float = session.player_world_z()
 		if z + 0.4 < last_z:
@@ -47,9 +94,9 @@ func _initialize() -> void:
 		failures += 1
 
 	# 3) Walk back down — backtracking is always free.
-	session.set_local_input(Vector2(0, 1), PI / 2.0, false)
 	var down := false
-	for i in 600:
+	for i in 900:
+		session.set_local_input(-_ring_tangent(session.player.position), PI / 2.0, false)
 		session.advance(DT)
 		if session.active == 2:
 			down = true

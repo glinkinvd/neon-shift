@@ -31,6 +31,7 @@ var master_taken: bool:
 
 var _events: Array = []
 var _ring_rect := Rect2()
+var _shaft := Rect2()
 var _perimeter := 1.0
 var _entry := 0.0
 var _prev_param := 0.0
@@ -58,6 +59,7 @@ func _m() -> MatchLib:
 func _init_ring() -> void:
 	var level: Dictionary = data.floors[active]
 	var shaft: Array = level.get("stairs", [0, 0, 100, 100])
+	_shaft = Rect2(float(shaft[0]), float(shaft[1]), float(shaft[2]), float(shaft[3]))
 	_ring_rect = Rect2(float(shaft[0]) + RING_INSET, float(shaft[1]) + RING_INSET,
 		float(shaft[2]) - RING_INSET * 2.0, float(shaft[3]) - RING_INSET * 2.0)
 	_perimeter = 2.0 * (_ring_rect.size.x + _ring_rect.size.y)
@@ -113,6 +115,14 @@ func _param_for(position: Vector2) -> float:
 # --- Stair traversal --------------------------------------------------------
 
 func _update_stairs() -> void:
+	# Height tracking lives ONLY inside the stairwell shaft: projecting an
+	# arbitrary floor position onto the ring made the player (and the
+	# camera) float above the floor slab — and the next floor's slab
+	# rendered right over them, hiding the character completely.
+	if not _shaft.has_point(_m().player.position):
+		_player_param = 0.0
+		_param_ready = false
+		return
 	var param := _param_for(_m().player.position)
 	if not _param_ready:
 		_prev_param = param
