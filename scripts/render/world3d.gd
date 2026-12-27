@@ -106,6 +106,13 @@ func remove_fixture(x: float, y: float, w: float, h: float) -> void:
 	if pair.is_empty():
 		return
 	(pair["mat"] as StandardMaterial3D).albedo_texture = pair["broken"]
+	# A broken door is an EMPTY opening: the box goes away (the sim stops
+	# blocking it too) and the debris art drops to the floor as rubble.
+	# Glass keeps its floating pane and only swaps the art.
+	var box_node: MeshInstance3D = pair.get("box")
+	if box_node != null:
+		box_node.visible = false
+		(pair["top"] as MeshInstance3D).position.y = 0.03
 
 
 func set_exit_open(open: bool) -> void:
@@ -123,6 +130,10 @@ func set_exit_open(open: bool) -> void:
 func reset_dynamic() -> void:
 	for pair in _fixtures.values():
 		(pair["mat"] as StandardMaterial3D).albedo_texture = pair["intact"]
+		var box_node: MeshInstance3D = pair.get("box")
+		if box_node != null:
+			box_node.visible = true
+			(pair["top"] as MeshInstance3D).position.y = WALL_H + 0.012
 	set_exit_open(false)
 
 
@@ -251,18 +262,21 @@ func _build_fixtures() -> void:
 		var cx := (x + w * 0.5) / PPU
 		var cz := (y + h * 0.5) / PPU
 		var glass: bool = String(pair.intact.get("kind", "door")) == "glass"
+		var box_node: MeshInstance3D = null
 		# Doors are solid wall segments: a dark box with the panel art on
 		# top. Glass is a floating see-through pane — the sim lets vision
 		# through it, and the art's alpha keeps the floor visible. The top
 		# face spans the sprite canvas (pw/ph), which may overhang the sim
 		# rect exactly like the original flat sprite did.
 		if not glass:
-			box(Vector3(w / PPU, WALL_H, h / PPU), WALL_COLOR, Vector3(cx, WALL_H * 0.5, cz))
+			box_node = box(Vector3(w / PPU, WALL_H, h / PPU), WALL_COLOR, Vector3(cx, WALL_H * 0.5, cz))
 		var top := _fixture_top(
 			Vector2(float(pair.intact.pw) / PPU, float(pair.intact.ph) / PPU),
 			Vector3(cx, WALL_H + 0.012, cz), String(pair.intact.file))
 		_fixtures[_fixture_key(rect[0], rect[1], rect[2], rect[3])] = {
 			"mat": top.material_override,
+			"top": top,
+			"box": box_node,
 			"intact": sprites.texture(String(pair.intact.file)),
 			"broken": sprites.texture(String(pair.broken.file)),
 		}
