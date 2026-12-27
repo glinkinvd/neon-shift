@@ -8,7 +8,7 @@ extends RefCounted
 #     every landing, only the rooms behind colored cards are gated.
 # Cards follow the aikido ladder — one color per floor, black (the main
 # server on the top floor) drops from the floor-3 boss:
-#   floor 1 = orange, floor 2 = yellow, floor 3 = white, floor 4 = black.
+#   floor 1 = orange, floor 2 = yellow, floor 3 = blue, floor 4 = black.
 # The photo of the real plan will only replace these arrays — the schema stays.
 #
 # Schema additions over data/test_level.gd:
@@ -17,7 +17,7 @@ extends RefCounted
 #   partitions [x, y, w, h]               low plywood walls (rendered short)
 #   doors      [x, y, w, h, lock?]        lock: "" = a free doorway (a plain
 #                                         passage) or a card color
-#                                         ("white"|"yellow"|"orange"|"black")
+#                                         ("blue"|"yellow"|"orange"|"black")
 #   monitors   [x, y, w, h, role?]        subagent spawners (rect = desk
 #                                         footprint, role "" = dead screen)
 #   cards      [x, y, kind]               kind: a card color
@@ -27,7 +27,7 @@ extends RefCounted
 
 static func floor_data(index: int) -> Dictionary:
 	var start_floor := index == 2
-	var room_lock: String = ["orange", "yellow", "white", "black"][index]
+	var room_lock: String = ["orange", "yellow", "blue", "black"][index]
 	var floor_name := "Этаж %d" % (index + 1)
 	if start_floor:
 		floor_name = "Этаж 3 — Опенспейс"
@@ -155,7 +155,7 @@ static func floor_data(index: int) -> Dictionary:
 	# no cards at all; the top floor has none (black drops from the floor-3
 	# boss).
 	if index < 3:
-		level["cards"] = [[1140, 725, ["orange", "yellow", "white"][index]]]
+		level["cards"] = [[1140, 725, ["orange", "yellow", "blue"][index]]]
 	if index == 2:
 		level["boss_card"] = "black"
 	return level

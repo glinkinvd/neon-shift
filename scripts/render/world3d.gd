@@ -58,11 +58,11 @@ const OFFICE_PROP_H := {
 ## Door leaves tint to their card color so a locked doorway reads at a
 ## glance; the label word mirrors the HUD icons.
 const LOCK_TINT := {
-	"white": Color(1.35, 1.35, 1.45), "yellow": Color(1.5, 1.3, 0.6),
+	"blue": Color(0.62, 0.82, 1.45), "yellow": Color(1.5, 1.3, 0.6),
 	"orange": Color(1.55, 1.0, 0.5), "black": Color(0.42, 0.42, 0.52),
 }
 const CARD_WORDS := {
-	"white": "БЕЛАЯ", "yellow": "ЖЁЛТАЯ", "orange": "ОРАНЖЕВАЯ", "black": "ЧЁРНАЯ",
+	"blue": "СИНЯЯ", "yellow": "ЖЁЛТАЯ", "orange": "ОРАНЖЕВАЯ", "black": "ЧЁРНАЯ",
 }
 
 const STAIR_STEPS := 36

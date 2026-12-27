@@ -19,7 +19,7 @@ const WEAPON_FILES := {
 	"glock": "w_glock.png", "mossberg": "w_mossberg.png", "p90": "w_p90.png",
 }
 ## The aikido ladder, lowest rank first: icons stay gray until picked.
-const CARD_ORDER := ["white", "yellow", "orange", "black"]
+const CARD_ORDER := ["blue", "yellow", "orange", "black"]
 const CARD_ICON := Vector2(36, 24)
 const CURSOR_SIZE := 32
 const CURSOR_COLOR := Color("f34e91")
@@ -92,7 +92,9 @@ func _card_texture(kind: String, taken: bool) -> Texture2D:
 		_card_cache[key] = source
 		return source
 	var image := source.get_image()
-	image.adjust_bcs(1.0, 1.0, 0.0)
+	# Unpicked: desaturated AND dimmed, so even the black card visibly
+	# "lights up" when taken.
+	image.adjust_bcs(0.65, 1.0, 0.0)
 	var gray := ImageTexture.create_from_image(image)
 	_card_cache[key] = gray
 	return gray

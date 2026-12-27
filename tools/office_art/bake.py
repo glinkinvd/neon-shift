@@ -625,17 +625,17 @@ def _card(body, stripe):
     return img
 
 
-# The aikido ladder: one key-card color per floor, white (start) to black
+# The aikido ladder: one key-card color per floor, blue (start) to black
 # (the main server on the top floor). The stripe is a darker tone of the
 # same hue; the chip stays paper so it reads on every body color.
-CARD_WHITE = "#d8dbe0"
+CARD_BLUE = "#4a9dec"
 CARD_YELLOW = "#e3c93f"
 CARD_ORANGE = "#d98a3a"
 CARD_BLACK = "#26262c"
 
 
-def build_keycard_white():
-    return _card(CARD_WHITE, shade(CARD_WHITE, 0.55))
+def build_keycard_blue():
+    return _card(CARD_BLUE, shade(CARD_BLUE, 0.72))
 
 
 def build_keycard_yellow():
@@ -744,7 +744,7 @@ SPECS = [
     ("ammo", 18, 14, build_ammo),
     ("medkit", 16, 14, build_medkit),
     ("food", 16, 16, build_food),
-    ("keycard_white", 18, 12, build_keycard_white),
+    ("keycard_blue", 18, 12, build_keycard_blue),
     ("keycard_yellow", 18, 12, build_keycard_yellow),
     ("keycard_orange", 18, 12, build_keycard_orange),
     ("keycard_black", 18, 12, build_keycard_black),

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ygjkjkquxp"
-path="res://.godot/imported/keycard.png-f92e68b7f7b1a39c9c5c45c0971b7616.ctex"
+uid="uid://dol3faiue4j2n"
+path="res://.godot/imported/keycard_blue.png-547178f7304afc5c62e7ce7b0761dff8.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/office/props/keycard.png"
-dest_files=["res://.godot/imported/keycard.png-f92e68b7f7b1a39c9c5c45c0971b7616.ctex"]
+source_file="res://assets/office/props/keycard_blue.png"
+dest_files=["res://.godot/imported/keycard_blue.png-547178f7304afc5c62e7ce7b0761dff8.ctex"]
 
 [params]
 

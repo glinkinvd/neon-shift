@@ -1,7 +1,7 @@
 extends SceneTree
 
 # Office campaign regression: stairwell floor switching (up and down, no
-# loading), the white kitchen card unlocking the floor's doors, monitor
+# loading), the blue kitchen card unlocking the floor's doors, monitor
 # spawners gated to their room, shooting a monitor dead, the boss damage
 # soak dropping the black card (which unlocks the main server on floor 4),
 # and the full-campaign restart.
@@ -128,12 +128,12 @@ func _initialize() -> void:
 		failures += 1
 	session.set_local_input(Vector2.ZERO, 0.0, false)
 
-	# 4) The white kitchen card opens this floor's locked doors.
+	# 4) The blue kitchen card opens this floor's locked doors.
 	session.player.position = Vector2(1140, 725)
 	for i in 90:
 		session.advance(DT)
-	if not session.cards.has("white"):
-		print("OFFICE FAIL: white card not picked up")
+	if not session.cards.has("blue"):
+		print("OFFICE FAIL: blue card not picked up")
 		failures += 1
 	var unlocked_office := false
 	var unlocked_server := false

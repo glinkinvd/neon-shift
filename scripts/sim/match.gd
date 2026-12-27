@@ -88,7 +88,7 @@ var cards_taken := {}
 ## The aikido ladder: each card color has its floor, its door locks, its
 ## pickup art and its label word.
 const CARD_WORDS := {
-	"white": "БЕЛАЯ", "yellow": "ЖЁЛТАЯ", "orange": "ОРАНЖЕВАЯ", "black": "ЧЁРНАЯ",
+	"blue": "СИНЯЯ", "yellow": "ЖЁЛТАЯ", "orange": "ОРАНЖЕВАЯ", "black": "ЧЁРНАЯ",
 }
 
 var _level: Dictionary
