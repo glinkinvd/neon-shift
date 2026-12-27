@@ -46,6 +46,7 @@ var _shake := 0.0
 var _notice := ""
 var _notice_left := 0.0
 var _was_playing := false
+var _sound_phase := ""
 var _side_center := Vector3.ZERO
 var _last_aim := -PI / 2.0
 
@@ -119,11 +120,28 @@ func _physics_process(delta: float) -> void:
 			_freeze = sim.hit_stop
 			sim.hit_stop = 0.0
 		_was_playing = playing_before
+	_sync_sound_phase()
 	_follow_camera(delta)
 	actors.sync(sim, delta, freeze_world())
 	effects.sync(sim, delta, freeze_world())
 	hud.update_state(_hud_state())
 	overlays.sync_state(_overlay_state())
+
+
+func _sync_sound_phase() -> void:
+	var phase := "ready"
+	match sim.mode:
+		Mode.PLAY:
+			phase = "play"
+		Mode.PAUSE:
+			phase = "pause"
+		Mode.DEAD:
+			phase = "dead"
+		Mode.DONE:
+			phase = "done"
+	if phase != _sound_phase:
+		_sound_phase = phase
+		sound.set_phase(phase)
 
 
 func freeze_world() -> bool:
@@ -137,6 +155,8 @@ func _handle_actions() -> void:
 		side_view = not side_view
 		camera.current = not side_view
 		camera_side.current = side_view
+		actors.set_side_view(side_view)
+		world.set_side_view(side_view)
 		_notice = "ВИД: СБОКУ" if side_view else "ВИД: СВЕРХУ"
 		_notice_left = 2.0
 	if Input.is_action_just_pressed("pause"):
@@ -232,13 +252,14 @@ func _consume_events() -> void:
 		match event.type:
 			"fire":
 				_shake = minf(12.0, _shake + Weapons.SPECS[event.weapon]["shake"])
+				sound.gun_fire(event.weapon)
 			"guard_down":
 				_shake = minf(12.0, _shake + 3.0)
 			"notice":
 				_notice = event.message
 				_notice_left = 2.4
 		effects.handle_event(event)
-		if event.has("sound"):
+		if event.has("sound") and event.type != "fire":
 			sound.effect(event.sound)
 
 

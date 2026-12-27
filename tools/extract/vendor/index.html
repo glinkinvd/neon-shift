@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0c0e">
+  <title>Neon Shift — Ночная смена</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23c9ff36'/%3E%3Cpath d='M18 5 8 18h7l-1 9 10-13h-7z' fill='%2310130a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="level-features.js"></script>
+  <script defer src="zones.js"></script>
+  <script defer src="expanded-zones.js"></script>
+  <script defer src="weapons.js"></script>
+  <script defer src="assets/recordings.js"></script>
+  <script defer src="combat-effects.js"></script>
+  <script defer src="gun-effects.js"></script>
+  <script defer src="prop-sprites.js"></script>
+  <script defer src="location-art.js"></script>
+  <script defer src="music.js"></script>
+  <script defer src="characters.js"></script>
+  <script defer src="world-geometry.js"></script>
+  <script defer src="guard-ai.js"></script>
+  <script defer src="game-world.js"></script>
+  <script defer src="network-manager.js"></script>
+  <script defer src="renderer.js"></script>
+  <script defer src="game-audio.js"></script>
+  <script defer src="game.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13.5 2.5 4 14h7l-1 7.5L20 10h-7z"/></svg></div>
+        <div>NEON<span>SHIFT</span></div>
+      </div>
+      <div class="top-actions">
+        <div class="record"><span>РЕКОРД</span><strong id="record">00000</strong></div>
+        <button id="sound" class="icon-button" type="button" aria-label="Включить звук" aria-pressed="false" title="Звук (M)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="mute-mark" d="m16 10 5 5m0-5-5 5"/><path class="sound-waves" d="M16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/></svg>
+        </button>
+        <label class="volume-control" title="Громкость"><span>ГРОМК.</span><input id="master-volume" aria-label="Громкость" type="range" min="0" max="100" step="1" value="65"></label>
+        <button id="fullscreen" class="icon-button" type="button" aria-label="На весь экран" title="На весь экран">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 5H5v4m10-4h4v4M5 15v4h4m10-4v4h-4"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow"><span></span> АРКАДНЫЙ ЭКШЕН</div>
+        <h1>Ночная смена<span>.</span></h1>
+      </div>
+      <div class="head-actions">
+        <div class="skin-picker" role="group" aria-labelledby="skin-label"><span id="skin-label">ОБЛИК КУРЬЕРА</span><div id="skin-list"></div></div>
+        <button id="status-button" class="status-button" type="button" title="Пауза (Esc)" disabled><span></span><b id="status">ОЖИДАНИЕ</b></button>
+      </div>
+    </div>
+
+    <div class="layout">
+      <section class="game-panel" id="game-panel" aria-label="Игровая зона">
+        <section class="network-lobby" id="network-lobby" aria-label="Сетевая комната" hidden>
+          <div class="network-head"><strong>СЕТЕВАЯ КОМНАТА</strong><span id="network-status" role="status">ВВЕДИТЕ АДРЕС СЕРВЕРА</span></div>
+          <div id="network-form" class="network-form">
+            <label class="network-address"><span>Сервер</span><input id="server-url" type="url" autocomplete="off" spellcheck="false" aria-label="Адрес WebSocket"></label>
+            <label><span>Имя</span><input id="player-name" type="text" maxlength="20" placeholder="Курьер" autocomplete="nickname"></label>
+            <button type="button" class="network-button create" id="create-room">Создать комнату</button>
+            <label><span>Код комнаты</span><input id="join-code" maxlength="6" placeholder="ABC123" autocomplete="off" spellcheck="false"></label>
+            <button type="button" class="network-button" id="join-room">Войти</button>
+          </div>
+          <div id="room-info" class="room-info" hidden>
+            <label><span>Код приглашения</span><input id="room-code" readonly aria-label="Код приглашения"></label>
+            <button class="network-button" id="copy-room" type="button">Копировать</button>
+            <div class="room-members"><span id="room-count"></span><div id="room-roster" class="room-roster"></div></div>
+            <button class="network-button leave" id="leave-room" type="button">Выйти</button>
+          </div>
+        </section>
+        <div class="viewport" id="viewport">
+          <canvas id="arena" width="900" height="510" aria-label="Поле игры с видом сверху"></canvas>
+          <div class="screen-texture" aria-hidden="true"></div>
+          <span class="corner tl" aria-hidden="true"></span><span class="corner tr" aria-hidden="true"></span>
+          <span class="corner bl" aria-hidden="true"></span><span class="corner br" aria-hidden="true"></span>
+          <div class="view-label" aria-hidden="true"><i></i><span id="camera-label">СЕКТОР 01</span></div>
+          <div class="overlay" id="overlay">
+            <div class="overlay-content">
+              <p class="overlay-tag" id="overlay-tag">ПЕРВАЯ СМЕНА</p>
+              <h2 id="overlay-title">ГОРОД<br><em>НЕ СПИТ.</em></h2>
+              <p id="overlay-description">Обезвредь охрану и доберись до выхода.</p>
+              <div class="mode-picker" id="mode-picker" role="group" aria-label="Режим игры">
+                <button type="button" data-mode="single" aria-pressed="true"><strong>Кампания</strong><small>1 игрок</small></button>
+                <button type="button" data-mode="coop" aria-pressed="false"><strong>Кооператив</strong><small>2–4 по сети</small></button>
+                <button type="button" data-mode="ffa" aria-pressed="false"><strong>Deathmatch</strong><small>2–4 по сети · 5 побед</small></button>
+              </div>
+              <button id="primary" class="primary" type="button"><span id="primary-label">НАЧАТЬ ИГРУ</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
+              <p class="key-tip" id="key-tip">ИЛИ НАЖМИ <kbd>ENTER</kbd></p>
+              <button id="back-to-menu" class="menu-return" type="button" hidden>В главное меню</button>
+            </div>
+          </div>
+          <div id="toast" class="toast" role="status" hidden></div>
+          <div class="touch-controls" aria-label="Сенсорное управление">
+            <div id="stick" class="stick" aria-label="Джойстик движения"><i></i></div>
+            <div class="touch-actions">
+              <button type="button" data-action="dash" aria-label="Рывок">РЫВОК</button>
+              <button type="button" data-action="fire" aria-label="Стрелять">ОГОНЬ</button>
+              <button type="button" data-action="strike" aria-label="Ближний удар">УДАР</button>
+              <button type="button" data-action="revive" id="touch-revive" aria-label="Удерживай для спасения напарника" hidden>СПАСИ</button>
+            </div>
+          </div>
+        </div>
+        <div class="hud">
+          <div class="stat"><span>СИГНАЛ</span><strong id="signal" class="signal" aria-label="Активен"><i></i><i></i><i></i><i></i><i></i></strong></div>
+          <div class="stat"><span id="ammo-label">ПАТРОНЫ</span><strong id="ammo">10<span id="reserve"> / 12</span></strong></div>
+          <div class="stat"><span id="combo-label">КОМБО</span><strong id="combo">×0</strong></div>
+          <div class="stat stat-score"><span id="score-label">СЧЁТ</span><strong id="score">00000</strong></div>
+        </div>
+        <div class="multiplayer-hud" id="multiplayer-hud" aria-label="Игроки комнаты" hidden></div>
+      </section>
+
+      <aside class="mission">
+        <div class="mission-top"><span id="mission-top-label">МАРШРУТ</span><strong id="stage">01 <span>/</span> 05</strong></div>
+        <div class="mission-art">
+          <img id="zone-art" src="assets/night-courier.jpg" alt="Курьер в яркой куртке в дождливом переулке">
+          <div class="art-marker" aria-hidden="true">⌖</div>
+          <div class="mission-art-label"><span id="area">СЕКТОР 01</span><h2 id="level-name">Подвал</h2></div>
+        </div>
+        <div class="mission-body">
+          <div class="mission-goal"><div class="target-icon" aria-hidden="true">✦</div><div><h3 id="goal">Обезвредь охрану</h3><p id="brief">Расчисти путь через подпольный клуб.</p></div></div>
+          <div class="mission-progress"><span id="progress-label">ОХРАНА</span><b id="enemy-count">00 / 06</b></div>
+          <div class="progress-track" id="enemy-progress" role="progressbar" aria-label="Охранники обезврежены" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0"><i></i></div>
+          <div class="stage-track" id="stage-track" role="group" aria-label="Выбор сектора"></div>
+        </div>
+        <section class="armory" aria-label="Арсенал">
+          <div class="armory-header"><h3>АРСЕНАЛ</h3><button id="reload" type="button" title="Перезарядить (F)">Перезарядить <kbd>F</kbd></button></div>
+          <div class="weapon-list" id="weapon-list"></div>
+        </section>
+      </aside>
+    </div>
+
+    <section class="controls" aria-label="Управление">
+      <span class="controls-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h1m2 0h1m2 0h1m2 0h1M7 14h1m2 0h4m2 0h1"/></svg> УПРАВЛЕНИЕ</span>
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Движение</span></div>
+      <div><kbd>ЛКМ</kbd><span>Выстрел</span></div>
+      <div><kbd>ПКМ</kbd><span>Удар</span></div>
+      <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>Оружие</span></div>
+      <div><kbd>F</kbd><span>Перезарядка</span></div>
+      <div><kbd>ПРОБЕЛ</kbd><span>Рывок</span></div>
+      <div><kbd>ПКМ</kbd><kbd>ПРОБЕЛ</kbd><span>Взлом дверей и стекла</span></div>
+      <div id="restart-control"><kbd>R</kbd><span>Заново</span></div>
+      <div><kbd>ESC</kbd><span>Пауза / меню</span></div>
+      <div id="revive-control" hidden><kbd>E</kbd><span>Удерживай рядом с раненым напарником</span></div>
+    </section>
+  </main>
+</body>
+</html>

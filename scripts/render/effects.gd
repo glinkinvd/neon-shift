@@ -17,10 +17,25 @@ const FLOAT_LIFE := 0.8
 const RING_LIFE := 0.45
 const BLOOD := Color("8c1f2f")
 const POOL_BLOOD := Color("5c1622")
+# JS palette (window.LIME/CYAN/PINK in the browser version).
+const LIME := Color("c9ff36")
+const FLOAT_OUTLINE := Color("221230")
+const SPARK := Color("ffd584")
+const GLASS_SPARK := Color("b0e8ef")
+const SCORCH := Color("1a1420")
+const SHOT_FRIENDLY := Color("fff6e3")
+const SHOT_HOSTILE := Color("ffc8dd")
+const BULLET_POOL := 32
+const BULLET_Y := 0.08
+const BULLET_PRIORITY := 5
+const BULLET_SIZE := 3.0 / PPU  # ~0.19 units, the JS 3 px square core
+const BULLET_TRAIL := 10.0 / PPU  # ~0.63 units trail behind the core
 
 var sim: RefCounted
 var world: Node3D
 var _mats: Dictionary = {}
+var _bullets: Array = []
+var _shot_mats: Dictionary = {}
 var _flashes: Array = []
 var _quads: Array = []
 var _casings: Array = []
@@ -36,6 +51,14 @@ func setup(sim_ref: RefCounted, world_ref: Node3D) -> void:
 	sim = sim_ref
 	world = world_ref
 	_exit_open = false
+	for i in BULLET_POOL:
+		_bullets.append(_make_bullet())
+	_shot_mats = {
+		"friendly": _mat_glow(SHOT_FRIENDLY, 1.0),
+		"friendly_trail": _mat_glow(SHOT_FRIENDLY, 0.4),
+		"hostile": _mat_glow(SHOT_HOSTILE, 1.0),
+		"hostile_trail": _mat_glow(SHOT_HOSTILE, 0.4),
+	}
 	for i in 6:
 		_flashes.append(_make_flash())
 	for i in 6:
@@ -70,6 +93,8 @@ func handle_event(event: Dictionary) -> void:
 			_on_dash(event)
 		"fixture_broken":
 			_on_fixture_broken(event)
+		"exit_opened":
+			_on_exit_opened()
 		"pickup":
 			_on_pickup(event)
 		"float":
@@ -80,6 +105,7 @@ func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
 	sim = sim_ref
 	if sim == null:
 		return
+	_sync_bullets()
 	if not frozen:
 		_update_flashes(delta)
 		_update_quads(delta)
@@ -134,6 +160,23 @@ func _mat_emis(color: Color, energy: float) -> StandardMaterial3D:
 	return _mats[key]
 
 
+## Emissive, alpha-blended material pinned above the character sprites
+## (used by the JS-style shot cores and trails).
+func _mat_glow(color: Color, alpha: float) -> StandardMaterial3D:
+	var key := "glow_%s_a%d_p%d" % [color.to_html(false), roundi(alpha * 100.0), BULLET_PRIORITY]
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(color.r, color.g, color.b, alpha)
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = 2.0
+		m.render_priority = BULLET_PRIORITY
+		_mats[key] = m
+	return _mats[key]
+
+
 func _forward(angle: float) -> Vector3:
 	return Vector3(cos(angle), 0.0, sin(angle))
 
@@ -146,6 +189,31 @@ func _shake(amount: float) -> void:
 	var parent := get_parent()
 	if parent != null and parent.has_method("add_shake"):
 		parent.add_shake(amount)
+
+
+## Shots are stateless mirrors of sim.shots (positions come from the sim).
+func _sync_bullets() -> void:
+	var shots: Array = sim.shots
+	var count: int = mini(shots.size(), _bullets.size())
+	for i in _bullets.size():
+		var bullet: Dictionary = _bullets[i]
+		var node: MeshInstance3D = bullet.node
+		if i >= count:
+			node.visible = false
+			continue
+		var shot: Dictionary = shots[i]
+		var friendly: bool = shot.get("friendly", true)
+		node.visible = true
+		node.position = _world_pos(shot.position, BULLET_Y)
+		node.rotation.y = -(shot.velocity as Vector2).angle()
+		node.material_override = _shot_mats["friendly" if friendly else "hostile"]
+		(bullet.trail as MeshInstance3D).material_override = \
+			_shot_mats["friendly_trail" if friendly else "hostile_trail"]
+
+
+func _on_exit_opened() -> void:
+	if world != null:
+		world.set_exit_open(true)
 
 
 func _make_flash() -> Dictionary:
@@ -164,6 +232,23 @@ func _make_quad() -> MeshInstance3D:
 	add_child(node)
 	node.visible = false
 	return node
+
+
+## JS shot look: a ~3 px square core with a ~10 px trail behind it.
+func _make_bullet() -> Dictionary:
+	var node := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(BULLET_SIZE, 0.03, BULLET_SIZE)
+	node.mesh = mesh
+	add_child(node)
+	node.visible = false
+	var trail := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(BULLET_TRAIL, 0.02, BULLET_SIZE * 0.5)
+	trail.mesh = tm
+	trail.position = Vector3(-(BULLET_SIZE + BULLET_TRAIL) * 0.5 + 0.02, 0.0, 0.0)
+	node.add_child(trail)
+	return {"node": node, "trail": trail}
 
 
 func _make_casing() -> MeshInstance3D:
@@ -205,7 +290,7 @@ func _make_decal() -> MeshInstance3D:
 	node.mesh = mesh
 	var material := StandardMaterial3D.new()
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(0.08, 0.08, 0.1, 0.7)
+	material.albedo_color = Color(SCORCH.r, SCORCH.g, SCORCH.b, 0.55)
 	material.roughness = 1.0
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	node.mesh.material = material
@@ -225,11 +310,13 @@ func _make_shard() -> MeshInstance3D:
 
 func _make_float() -> Label3D:
 	var node := Label3D.new()
-	node.font_size = 48
-	node.pixel_size = 0.01
+	# JS bold 16 px labels: ~16 sim px, i.e. ~1.0 world unit tall.
+	node.font_size = 64
+	node.pixel_size = 0.016
 	node.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	node.modulate = Color("b8ff5c")
-	node.outline_size = 8
+	node.modulate = LIME
+	node.outline_modulate = FLOAT_OUTLINE
+	node.outline_size = 10
 	node.no_depth_test = true
 	add_child(node)
 	node.visible = false
@@ -246,10 +333,10 @@ func _make_ring() -> MeshInstance3D:
 	mesh.material = StandardMaterial3D.new()
 	node.mesh = mesh
 	var material: StandardMaterial3D = mesh.material
-	material.albedo_color = Color("b8ff5c")
+	material.albedo_color = LIME
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.emission_enabled = true
-	material.emission = Color("b8ff5c")
+	material.emission = LIME
 	material.emission_energy_multiplier = 2.0
 	add_child(node)
 	node.visible = false
@@ -257,8 +344,8 @@ func _make_ring() -> MeshInstance3D:
 
 
 func _on_fire(event: Dictionary) -> void:
-	var spec: Dictionary = Weapons.SPECS[event.weapon]
-	var color: Color = spec.color
+	var spec: Dictionary = Weapons.SPECS.get(event.weapon, {})
+	var color: Color = spec.get("color", SPARK)
 	var angle: float = event.angle
 	var dir := _forward(angle)
 	var muzzle := _world_pos(Vector2(event.x, event.y), 0.95) + dir * (float(spec.muzzle) / PPU)
@@ -304,7 +391,7 @@ func _on_impact(event: Dictionary) -> void:
 	if event.get("flesh", false):
 		node.color = BLOOD
 	else:
-		node.color = Color(0.62, 0.64, 0.7)
+		node.color = SPARK
 	node.position = pos
 	node.restart()
 	node.emitting = true
@@ -315,8 +402,8 @@ func _on_impact(event: Dictionary) -> void:
 	mesh.top_radius = 0.55 if event.get("heavy", false) else 0.35
 	mesh.bottom_radius = mesh.top_radius
 	var material: StandardMaterial3D = decal.node.mesh.material
-	material.albedo_color = Color(0.08, 0.08, 0.1, 0.7)
-	decal.alpha = 0.7
+	material.albedo_color = Color(SCORCH.r, SCORCH.g, SCORCH.b, 0.55)
+	decal.alpha = 0.55
 	decal.node.position = _world_pos(Vector2(event.x, event.y), 0.02)
 	decal.node.visible = true
 
@@ -357,7 +444,7 @@ func _on_dash(event: Dictionary) -> void:
 		var burst: Dictionary = _grab(_sparks)
 		burst.age = 0.0
 		var node: CPUParticles3D = burst.node
-		node.color = Color(0.55, 0.57, 0.62, 0.8)
+		node.color = Color(SPARK.r, SPARK.g, SPARK.b, 0.8)
 		node.position = base + dir * offset
 		node.restart()
 		node.emitting = true
@@ -377,7 +464,8 @@ func _on_fixture_broken(event: Dictionary) -> void:
 		var material: StandardMaterial3D = node.material_override
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.albedo_color = Color(0.55, 0.78, 0.95, 0.8) if glass else Color("6b4a33")
+		material.albedo_color = Color(GLASS_SPARK.r, GLASS_SPARK.g, GLASS_SPARK.b, 0.8) \
+			if glass else Color("6b4a33")
 		node.material_override = material
 		node.position = base + Vector3(randf_range(-0.4, 0.4), randf_range(-0.6, 0.6), randf_range(-0.4, 0.4))
 		node.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
@@ -403,7 +491,7 @@ func _on_float(event: Dictionary) -> void:
 	node.text = str(event.text)
 	node.position = _world_pos(Vector2(event.x, event.y), 1.5)
 	float_item.base_y = node.position.y
-	node.modulate = Color("b8ff5c")
+	node.modulate = LIME
 	node.visible = true
 
 
