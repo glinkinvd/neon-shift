@@ -17,8 +17,8 @@ const Overlays := preload("res://scripts/ui/overlays.gd")
 const Sound := preload("res://scripts/sound.gd")
 
 const PPU := 16.0
-const RENDER_SHRINK := 3
-const CAMERA_HEIGHT := 34.0
+const RENDER_SHRINK := 2
+const CAMERA_HEIGHT := 31.875
 const CAMERA_FOLLOW := 14.0
 const SHAKE_DECAY := 30.0
 

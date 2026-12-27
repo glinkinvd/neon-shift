@@ -26,14 +26,14 @@ const GUARD_PALETTES := {
 	"gunner": {"jacket": Color("2e4a5c"), "cap": Color("57c1f3"), "pants": Color("1f3340")},
 }
 const GUARD_GUN := {
-	"shooter": Vector3(0.3, 0.1, 0.07),
-	"breacher": Vector3(0.6, 0.12, 0.08),
-	"gunner": Vector3(0.45, 0.14, 0.14),
+	"shooter": Vector3(0.5, 0.14, 0.1),
+	"breacher": Vector3(0.85, 0.16, 0.12),
+	"gunner": Vector3(0.7, 0.2, 0.16),
 }
 const PLAYER_GUN := {
-	"glock": Vector3(0.3, 0.1, 0.07),
-	"mossberg": Vector3(0.55, 0.12, 0.08),
-	"p90": Vector3(0.45, 0.12, 0.14),
+	"glock": Vector3(0.5, 0.14, 0.1),
+	"mossberg": Vector3(0.85, 0.16, 0.12),
+	"p90": Vector3(0.7, 0.2, 0.16),
 }
 
 var sim: RefCounted
@@ -138,14 +138,14 @@ func _world_pos(px: Vector2, y := 0.0) -> Vector3:
 
 
 func _build_player() -> void:
-	_player = _make_character(PLAYER_PALETTE, Vector3(0.3, 0.1, 0.07), true)
+	_player = _make_character(PLAYER_PALETTE, PLAYER_GUN.glock, true)
 	add_child(_player.root)
 	var line := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(2.0, 0.02, 0.03)
+	mesh.size = Vector3(2.4, 0.02, 0.05)
 	line.mesh = mesh
 	line.material_override = _mat_alpha(Color(1, 1, 1), 0.15)
-	line.position = Vector3(1.0 + 0.55, 0.85, 0.0)
+	line.position = Vector3(1.0 + 0.75, 0.9, 0.0)
 	_player.root.add_child(line)
 	_player.aim_line = line
 
@@ -153,15 +153,15 @@ func _build_player() -> void:
 func _make_bullet() -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.14, 0.05, 0.05)
+	mesh.size = Vector3(0.22, 0.07, 0.07)
 	node.mesh = mesh
 	add_child(node)
 	node.visible = false
 	var tail := MeshInstance3D.new()
 	var tm := BoxMesh.new()
-	tm.size = Vector3(0.3, 0.04, 0.04)
+	tm.size = Vector3(0.4, 0.05, 0.05)
 	tail.mesh = tm
-	tail.position = Vector3(-0.22, 0.0, 0.0)
+	tail.position = Vector3(-0.31, 0.0, 0.0)
 	node.add_child(tail)
 	return node
 
@@ -171,15 +171,15 @@ func _make_pickup() -> Dictionary:
 	add_child(root)
 	var crate := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.42, 0.26, 0.3)
+	mesh.size = Vector3(0.5, 0.3, 0.36)
 	crate.mesh = mesh
 	crate.material_override = _mat_emis(Color("b8ff5c"), 1.8)
 	crate.position = Vector3(0.0, 0.45, 0.0)
 	root.add_child(crate)
 	var base := MeshInstance3D.new()
 	var disc := CylinderMesh.new()
-	disc.top_radius = 0.35
-	disc.bottom_radius = 0.35
+	disc.top_radius = 0.42
+	disc.bottom_radius = 0.42
 	disc.height = 0.03
 	disc.radial_segments = 7
 	base.mesh = disc
@@ -193,7 +193,7 @@ func _make_pickup() -> Dictionary:
 func _make_ghost() -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.45, 0.55, 0.3)
+	mesh.size = Vector3(0.55, 0.55, 0.95)
 	node.mesh = mesh
 	node.material_override = _mat_alpha(Color("57c1f3"), 0.35)
 	add_child(node)
@@ -204,7 +204,7 @@ func _make_ghost() -> MeshInstance3D:
 func _make_strike() -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.3, 0.08, 0.08)
+	mesh.size = Vector3(0.42, 0.1, 0.1)
 	node.mesh = mesh
 	node.material_override = _mat_alpha(Color(1, 1, 1), 0.5)
 	add_child(node)
@@ -219,23 +219,25 @@ func _make_character(palette: Dictionary, gun_size: Vector3, is_player: bool) ->
 	var actor := {"root": root, "body": body}
 	for side in [-1.0, 1.0]:
 		var hip := Node3D.new()
-		hip.position = Vector3(0.0, 0.5, side * 0.11)
+		hip.position = Vector3(0.0, 0.5, side * 0.16)
 		body.add_child(hip)
 		_box(hip, Vector3(0.16, 0.5, 0.16), palette.pants, Vector3(0.0, -0.25, 0.0))
 		actor["leg_%s" % ("l" if side < 0.0 else "r")] = hip
-	actor.torso = _box(body, Vector3(0.45, 0.55, 0.3), palette.jacket, Vector3(0.0, 0.775, 0.0))
+	# Top-down rig: the visible footprint must read like the 2D sprite
+	# (~20 px across the shoulders, big head cap, gun sticking forward).
+	actor.torso = _box(body, Vector3(0.55, 0.55, 0.95), palette.jacket, Vector3(0.0, 0.775, 0.0))
 	var trim: Color = palette.get("insert", palette.jacket.darkened(0.25))
 	if is_player:
-		_box(body, Vector3(0.4, 0.12, 0.32), trim, Vector3(0.0, 0.62, 0.0))
-	actor.head = _box(body, Vector3(0.28, 0.28, 0.28), SKIN, Vector3(0.0, 1.19, 0.0))
-	actor.cap = _box(body, Vector3(0.3, 0.1, 0.3), palette.cap, Vector3(0.0, 1.36, 0.0))
+		_box(body, Vector3(0.5, 0.12, 0.85), trim, Vector3(0.0, 0.62, 0.0))
+	actor.head = _box(body, Vector3(0.42, 0.42, 0.42), SKIN, Vector3(0.0, 1.27, 0.0))
+	actor.cap = _box(body, Vector3(0.46, 0.12, 0.46), palette.cap, Vector3(0.0, 1.54, 0.0))
 	if is_player:
-		_box(actor.cap, Vector3(0.28, 0.04, 0.12), palette.cap.darkened(0.2), Vector3(0.06, -0.06, 0.0))
+		_box(actor.cap, Vector3(0.42, 0.05, 0.16), palette.cap.darkened(0.2), Vector3(0.1, -0.07, 0.0))
 	for side in [-1.0, 1.0]:
 		var shoulder := Node3D.new()
-		shoulder.position = Vector3(0.0, 1.0, side * 0.24)
+		shoulder.position = Vector3(0.0, 1.0, side * 0.52)
 		body.add_child(shoulder)
-		_box(shoulder, Vector3(0.13, 0.42, 0.13), palette.jacket.darkened(0.1), Vector3(0.0, -0.18, 0.0))
+		_box(shoulder, Vector3(0.15, 0.44, 0.15), palette.jacket.darkened(0.1), Vector3(0.0, -0.18, 0.0))
 		actor["arm_%s" % ("l" if side < 0.0 else "r")] = shoulder
 	var weapon := MeshInstance3D.new()
 	var wm := BoxMesh.new()
@@ -246,23 +248,24 @@ func _make_character(palette: Dictionary, gun_size: Vector3, is_player: bool) ->
 	weapon_mat.roughness = 1.0
 	weapon_mat.metallic = 0.0
 	weapon.material_override = weapon_mat
-	weapon.position = Vector3(gun_size.x * 0.5 + 0.08, -0.36, 0.02)
+	weapon.position = Vector3(gun_size.x * 0.5 + 0.08, -0.3, 0.02)
 	actor.arm_r.add_child(weapon)
 	actor.weapon = weapon
+	actor.weapon_id = ""
 	actor.weapon_mat = weapon_mat
 	var beam := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(12.0, 0.03, 0.03)
+	bm.size = Vector3(12.0, 0.05, 0.05)
 	beam.mesh = bm
 	beam.material_override = _mat_alpha(Color("f34e91"), 0.25)
-	beam.position = Vector3(6.0 + gun_size.x + 0.1, -0.36, 0.02)
+	beam.position = Vector3(6.0 + gun_size.x + 0.1, -0.3, 0.02)
 	actor.arm_r.add_child(beam)
 	beam.visible = false
 	actor.beam = beam
 	var disk := MeshInstance3D.new()
 	var dm := CylinderMesh.new()
-	dm.top_radius = 0.28
-	dm.bottom_radius = 0.28
+	dm.top_radius = 0.5
+	dm.bottom_radius = 0.5
 	dm.height = 0.03
 	dm.radial_segments = 8
 	disk.mesh = dm
@@ -274,10 +277,10 @@ func _make_character(palette: Dictionary, gun_size: Vector3, is_player: bool) ->
 	if is_player:
 		var mark := MeshInstance3D.new()
 		var mm := BoxMesh.new()
-		mm.size = Vector3(0.18, 0.18, 0.04)
+		mm.size = Vector3(0.26, 0.26, 0.04)
 		mark.mesh = mm
 		mark.material_override = _mat_emis(Color("ffd584"), 2.0)
-		mark.position = Vector3(0.0, 1.75, 0.0)
+		mark.position = Vector3(0.0, 1.95, 0.0)
 		root.add_child(mark)
 		mark.visible = false
 		actor.reload_mark = mark
@@ -300,6 +303,12 @@ func _sync_player(player: Dictionary, delta: float, frozen: bool) -> void:
 		root.rotation.y = -aim
 		_advance_fall(actor, false, delta, frozen)
 	_animate_walk(actor, player, frozen)
+	var weapon_id: String = player.get("weapon", "glock")
+	if actor.weapon_id != weapon_id:
+		actor.weapon_id = weapon_id
+		var gun: Vector3 = PLAYER_GUN.get(weapon_id, PLAYER_GUN.glock)
+		(actor.weapon.mesh as BoxMesh).size = gun
+		actor.weapon.position.x = gun.x * 0.5 + 0.08
 	var arm: Node3D = actor.arm_r
 	var reloading: float = player.get("reload_left", 0.0)
 	if reloading > 0.0:

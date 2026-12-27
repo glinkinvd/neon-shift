@@ -10,14 +10,14 @@ const WALL_TOP := 0.16
 const BG_COLOR := Color("0b0d12")
 const AMBIENT_COLOR := Color("3a3f55")
 const FOG_COLOR := Color("10131c")
-const ASPHALT := Color("171a20")
-const WALL_COLOR := Color("232733")
-const WALL_EDGE := Color("313748")
+const ASPHALT := Color("20242d")
+const WALL_COLOR := Color("353c4e")
+const WALL_EDGE := Color("4b5470")
 const DOOR_COLOR := Color("6b4a33")
 const EXIT_CLOSED := Color("f34e91")
 const EXIT_OPEN := Color("b8ff5c")
 const GLASS_COLOR := Color(0.65, 0.82, 0.95, 0.35)
-const MAX_OMNI := 10
+const MAX_OMNI := 18
 
 var _mats: Dictionary = {}
 var _emis: Dictionary = {}
@@ -110,7 +110,7 @@ func set_exit_open(open: bool) -> void:
 
 func _apply_exit(open: bool) -> void:
 	var color: Color = EXIT_OPEN if open else EXIT_CLOSED
-	var energy := 2.5 if open else 1.2
+	var energy := 1.8 if open else 1.0
 	_exit_mat.albedo_color = color
 	_exit_mat.emission = color
 	_exit_mat.emission_energy_multiplier = energy
@@ -130,10 +130,10 @@ func _environment() -> void:
 	env.background_color = BG_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = AMBIENT_COLOR
-	env.ambient_light_energy = 0.7
+	env.ambient_light_energy = 0.95
 	env.fog_enabled = true
 	env.fog_light_color = FOG_COLOR
-	env.fog_density = 0.012
+	env.fog_density = 0.005
 	env.glow_enabled = true
 	env.glow_intensity = 0.7
 	env.glow_bloom = 0.1
@@ -143,7 +143,7 @@ func _environment() -> void:
 	add_child(world_env)
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color(0.75, 0.8, 1.0)
-	sun.light_energy = 0.35
+	sun.light_energy = 0.45
 	sun.rotation_degrees = Vector3(-55.0, -35.0, 0.0)
 	sun.shadow_enabled = false
 	add_child(sun)
@@ -164,7 +164,7 @@ func _floors(floors: Array) -> void:
 	for slab in floors:
 		var w: float = slab[2] / PPU
 		var h: float = slab[3] / PPU
-		var base := Color(slab[4])
+		var base := Color(slab[4]).lightened(0.22)
 		var shift := _rng.randf_range(-0.05, 0.05)
 		var color := base.lightened(shift) if shift > 0.0 else base.darkened(-shift)
 		var node := MeshInstance3D.new()
@@ -323,7 +323,7 @@ func _prop_fountain(pos: Vector3, w: float) -> void:
 	disc.height = 0.04
 	disc.radial_segments = 8
 	water.mesh = disc
-	water.material_override = emis(Color("57c1f3"), 1.6)
+	water.material_override = emis(Color("57c1f3"), 0.7)
 	water.position = pos + Vector3(0.0, 0.48, 0.0)
 	add_child(water)
 	box(Vector3(0.3, 1.1, 0.3), Color("5a6070"), pos + Vector3(0.0, 0.5, 0.0))
@@ -377,7 +377,7 @@ func _prop_lamp(pos: Vector3, yaw: float) -> void:
 	box(Vector3(0.16, 2.6, 0.16), Color("2a2e3a"), pos + Vector3(0.0, 1.3, 0.0))
 	var hues := [Color("57c1f3"), Color("f34e91"), Color("bc67fa")]
 	var hue: Color = hues[_omni_count % hues.size()]
-	glow_box(Vector3(0.34, 0.16, 0.34), hue, 2.2, pos + Vector3(0.0, 2.7, 0.0))
+	glow_box(Vector3(0.34, 0.16, 0.34), hue, 1.6, pos + Vector3(0.0, 2.7, 0.0))
 	if _omni_count < MAX_OMNI:
 		var light := OmniLight3D.new()
 		light.light_color = hue
@@ -700,7 +700,7 @@ func _lights(lights: Array) -> void:
 	for light in lights:
 		var color := Color(light[2])
 		var pos := world_pos(Vector2(light[0], light[1]))
-		var strip := glow_box(Vector3(60.0 / PPU, 0.05, 8.0 / PPU), color, 2.4, pos + Vector3(0.0, 0.03, 0.0))
+		var strip := glow_box(Vector3(60.0 / PPU, 0.05, 8.0 / PPU), color, 1.3, pos + Vector3(0.0, 0.03, 0.0))
 		# Level data gives only a point; alternate the strip orientation so
 		# neighbouring strips read as a varied neon layout on the floor.
 		if index % 2 == 1:
