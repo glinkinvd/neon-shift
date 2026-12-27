@@ -159,8 +159,6 @@ func _handle_actions() -> void:
 		camera_side.current = side_view
 		actors.set_side_view(side_view)
 		world.set_side_view(side_view)
-		_notice = "ВИД: СБОКУ" if side_view else "ВИД: СВЕРХУ"
-		_notice_left = 2.0
 	if Input.is_action_just_pressed("pause"):
 		_toggle_pause()
 		return
@@ -320,21 +318,13 @@ func _hud_state() -> Dictionary:
 	var index: int = Weapons.IDS.find(sim.player.weapon)
 	return {
 		"mode": sim.mode,
-		"level_name": level.name,
-		"level_brief": level.brief,
-		"weapon_name": Weapons.NAMES[sim.player.weapon],
 		"weapon_index": index,
 		"capacity": spec.capacity,
 		"loaded": stock.loaded,
 		"reserve": stock.reserve,
 		"reloading": sim.player.reload_left > 0.0,
 		"reload_progress": 1.0 - sim.player.reload_left / spec.reload if sim.player.reload_left > 0.0 else 0.0,
-		"dash_ready": sim.player.dash_cd <= 0.0,
 		"score": sim.score,
-		"combo": sim.combo,
-		"remaining": sim.remaining,
-		"total": sim.total,
-		"exit_open": sim.remaining == 0,
 		"notice": _notice if _notice_left > 0.0 else "",
 	}
 
