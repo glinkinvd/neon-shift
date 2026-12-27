@@ -15,6 +15,7 @@ const Actors := preload("res://scripts/render/actors.gd")
 const Effects := preload("res://scripts/render/effects.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const Overlays := preload("res://scripts/ui/overlays.gd")
+const Intro := preload("res://scripts/ui/intro.gd")
 const SettingsStore := preload("res://scripts/settings_store.gd")
 const Sound := preload("res://scripts/sound.gd")
 
@@ -41,6 +42,7 @@ var camera_side: Camera3D
 var side_view := false
 var hud: CanvasLayer
 var overlays: CanvasLayer
+var intro: CanvasLayer
 var sound: Node
 
 var _viewport: SubViewport
@@ -88,7 +90,22 @@ func _ready() -> void:
 	sound.toggle(true)
 	sound.in_game = true
 	_load_and_apply_settings()
+	# The intro plays once per launch; restarts (deaths, ЗАНОВО) skip it —
+	# the sim stays READY (and ignores input) until the shotgun goes off.
+	intro = Intro.new()
+	add_child(intro)
+	intro.finished.connect(_on_intro_finished)
+
+
+func _on_intro_finished() -> void:
 	sim.submit_action(Sim.Action.START)
+	_snap_camera()
+
+
+## The intro's shotgun blast: the real recording plus a screen kick.
+func intro_shot() -> void:
+	sound.gun_fire("mossberg")
+	add_shake(9.0)
 
 
 func _build_viewport() -> void:
