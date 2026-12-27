@@ -117,7 +117,7 @@ func _environment() -> void:
 	env.ambient_light_energy = 0.8
 	env.fog_enabled = true
 	env.fog_light_color = FOG_COLOR
-	env.fog_density = 0.004
+	env.fog_density = 0.00097  # matched to the top camera distance (was 0.004 @ y=20)
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
 	env.glow_bloom = 0.05

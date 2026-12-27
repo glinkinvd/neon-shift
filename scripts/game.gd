@@ -19,6 +19,7 @@ const Sound := preload("res://scripts/sound.gd")
 const PPU := 16.0
 const RENDER_SHRINK := 2
 const CAMERA_HEIGHT := 31.875
+const TOP_FOV := 22.0  # light parallax: walls lean away from the screen centre
 const CAMERA_FOLLOW := 14.0
 const SIDE_OFFSET := Vector3(-9.0, 5.5, 0.0)
 const SIDE_LOOK_AT := Vector3(0.0, 1.0, 0.0)
@@ -46,6 +47,7 @@ var _shake := 0.0
 var _notice := ""
 var _notice_left := 0.0
 var _was_playing := false
+var _top_dist := CAMERA_HEIGHT * 0.5 / tan(deg_to_rad(TOP_FOV * 0.5))
 var _sound_phase := ""
 var _side_center := Vector3.ZERO
 var _last_aim := -PI / 2.0
@@ -93,8 +95,8 @@ func _build_viewport() -> void:
 	_viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	_container.add_child(_viewport)
 	camera = Camera3D.new()
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = CAMERA_HEIGHT
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = TOP_FOV
 	camera.rotation_degrees = Vector3(-90, 0, 0)
 	camera.current = true
 	_viewport.add_child(camera)
@@ -188,7 +190,7 @@ func _aim_angle() -> float:
 		return _last_aim
 	var view_size := Vector2(_viewport.size)
 	var local := _container.get_local_mouse_position() / float(RENDER_SHRINK)
-	var pixels_per_view := camera.size * PPU / view_size.y
+	var pixels_per_view := CAMERA_HEIGHT * PPU / view_size.y
 	var center := _camera_center_px()
 	var world := center + (local - view_size * 0.5) * pixels_per_view
 	var target: Vector2 = sim.player.position
@@ -204,7 +206,7 @@ func _camera_center_px() -> Vector2:
 
 func _follow_camera(delta: float) -> void:
 	var view_size := Vector2(_viewport.size)
-	var half := Vector2(camera.size * view_size.x / view_size.y, camera.size) * 0.5 * PPU
+	var half := Vector2(CAMERA_HEIGHT * view_size.x / view_size.y, CAMERA_HEIGHT) * 0.5 * PPU
 	var bounds: Vector2 = Vector2(level.size[0], level.size[1])
 	var target: Vector2 = sim.player.position
 	var lo := half - Vector2.ZERO
@@ -219,7 +221,7 @@ func _follow_camera(delta: float) -> void:
 	if _shake > 0.05:
 		jitter = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
 	var position := (next + jitter) / PPU
-	camera.position = Vector3(position.x, 20.0, position.y)
+	camera.position = Vector3(position.x, _top_dist, position.y)
 	_follow_side_camera(delta, Vector3(jitter.x, 0.0, jitter.y))
 
 
@@ -236,12 +238,12 @@ func _snap_camera() -> void:
 	if sim == null:
 		return
 	var view_size := Vector2(_viewport.size)
-	var half := Vector2(camera.size * view_size.x / view_size.y, camera.size) * 0.5 * PPU
+	var half := Vector2(CAMERA_HEIGHT * view_size.x / view_size.y, CAMERA_HEIGHT) * 0.5 * PPU
 	var bounds: Vector2 = Vector2(level.size[0], level.size[1])
 	var target: Vector2 = sim.player.position
 	target.x = clampf(target.x, minf(half.x, bounds.x - half.x), maxf(half.x, bounds.x - half.x))
 	target.y = clampf(target.y, minf(half.y, bounds.y - half.y), maxf(half.y, bounds.y - half.y))
-	camera.position = Vector3(target.x / PPU, 20.0, target.y / PPU)
+	camera.position = Vector3(target.x / PPU, _top_dist, target.y / PPU)
 	_side_center = Vector3(sim.player.position.x / PPU, 0.0, sim.player.position.y / PPU)
 	camera_side.position = _side_center + SIDE_OFFSET
 	camera_side.look_at(_side_center + SIDE_LOOK_AT)
