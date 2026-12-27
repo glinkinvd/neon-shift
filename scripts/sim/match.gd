@@ -54,6 +54,7 @@ const ROLES := {
 
 var geometry: Geometry
 var mode := Mode.READY
+var cleared := false
 var stage := 0
 var clock := 0.0
 var score := 0
@@ -128,6 +129,7 @@ func _load() -> void:
 		pickups.append({"position": Geometry.point(stash), "count": 4})
 	shots.clear()
 	events.clear()
+	cleared = false
 	_clear_input()
 	_emit({"type": "sound", "name": "start"})
 
@@ -209,12 +211,16 @@ func advance(delta: float) -> void:
 	if mode != Mode.PLAY:
 		return
 	_update_pickups()
-	if remaining == 0 and player.position.distance_squared_to(exit) < EXIT_RANGE * EXIT_RANGE:
+	# Reaching the open exit clears the sector but does not end the
+	# session: the score bonus is granted once, the notice fires and the
+	# player is free to keep roaming the emptied level (no DONE state).
+	if remaining == 0 and not cleared and player.position.distance_squared_to(exit) < EXIT_RANGE * EXIT_RANGE:
+		cleared = true
 		score += 500
 		checkpoint = score
-		mode = Mode.DONE
 		_clear_input()
 		_emit({"type": "sound", "name": "clear"})
+		_emit({"type": "notice", "message": "ЗАЧИЩЕНО"})
 
 
 func drain_events() -> Array:

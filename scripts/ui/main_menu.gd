@@ -5,9 +5,10 @@ extends Control
 
 signal start_campaign
 signal quit_requested
-signal settings_changed(volume: float, fullscreen: bool)
+signal settings_changed(volume: float, fullscreen: bool, parallax: float)
 
 const ThemeLib := preload("res://scripts/ui/ui_theme.gd")
+const SettingsStore := preload("res://scripts/settings_store.gd")
 
 const SHADER_CODE := """
 shader_type canvas_item;
@@ -224,11 +225,32 @@ func _build_settings() -> void:
 	fullscreen.button_pressed = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 	fullscreen.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	box.add_child(fullscreen)
+	var parallax := HSlider.new()
+	parallax.min_value = 0.0
+	parallax.max_value = 100.0
+	parallax.step = 5.0
+	parallax.value = 0.0
+	parallax.custom_minimum_size = Vector2(300, 28)
+	var parallax_percent := ThemeLib.label("0%", 14, ThemeLib.COLORS["amber"])
+	parallax_percent.custom_minimum_size = Vector2(72, 0)
+	var parallax_row := HBoxContainer.new()
+	parallax_row.add_theme_constant_override("separation", 16)
+	parallax_row.add_child(ThemeLib.label("ПАРАЛЛАКС", 14, ThemeLib.COLORS["dim"]))
+	parallax_row.add_child(parallax)
+	parallax_row.add_child(parallax_percent)
+	box.add_child(parallax_row)
+	var stored := SettingsStore.read()
+	volume.value = float(stored.get("volume", 0.8))
+	percent.text = "%d%%" % roundi(volume.value * 100.0)
+	parallax.value = float(stored.get("parallax", 0.0))
+	parallax_percent.text = "%d%%" % roundi(parallax.value)
 	var push := func() -> void:
 		percent.text = "%d%%" % roundi(volume.value * 100.0)
-		settings_changed.emit(volume.value, fullscreen.button_pressed)
+		parallax_percent.text = "%d%%" % roundi(parallax.value)
+		settings_changed.emit(volume.value, fullscreen.button_pressed, parallax.value)
 	volume.value_changed.connect(func(_value: float) -> void: push.call())
 	fullscreen.toggled.connect(func(_on: bool) -> void: push.call())
+	parallax.value_changed.connect(func(_value: float) -> void: push.call())
 	_settings_panel = center
 
 

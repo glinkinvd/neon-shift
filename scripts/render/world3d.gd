@@ -104,8 +104,21 @@ func set_side_view(on: bool) -> void:
 			sprite.position.y = entry.flat_y
 
 
+## Keep the optical depth of the fog constant as the parallax slider
+## moves the camera closer (higher fov) or further away.
+func set_camera_height(height: float) -> void:
+	if _env != null:
+		_env.fog_density = FOG_DENSITY * FOG_CAMERA_DIST / maxf(height, 1.0)
+
+
 func _fixture_key(x: float, y: float, w: float, h: float) -> String:
 	return "%d_%d_%d_%d" % [roundi(x), roundi(y), roundi(w), roundi(h)]
+
+
+const FOG_DENSITY := 0.00097  # tuned for the default top camera distance
+const FOG_CAMERA_DIST := 81.98  # CAMERA_HEIGHT*0.5/tan(11°) — the distance the density was matched to
+
+var _env: Environment
 
 
 func _environment() -> void:
@@ -117,11 +130,12 @@ func _environment() -> void:
 	env.ambient_light_energy = 0.8
 	env.fog_enabled = true
 	env.fog_light_color = FOG_COLOR
-	env.fog_density = 0.00097  # matched to the top camera distance (was 0.004 @ y=20)
+	env.fog_density = FOG_DENSITY  # matched to the top camera distance (was 0.004 @ y=20)
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
 	env.glow_bloom = 0.05
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env = env
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)

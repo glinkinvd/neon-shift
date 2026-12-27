@@ -16,6 +16,8 @@ const RELOAD_BAR_HEIGHT := 5.0
 const HINT_TIME := 4.0
 const IDLE_TINT := Color(0.5, 0.53, 0.6, 0.55)
 const FILES := ["w_glock.png", "w_mossberg.png", "w_p90.png"]
+const CURSOR_SIZE := 32
+const CURSOR_COLOR := Color("f34e91")
 
 var _score: Label
 var _ammo: Label
@@ -31,7 +33,8 @@ var _hint: Label
 var _hint_start := 0
 var _hint_running := false
 var _hint_seen_reset := false
-var _crosshair: Control
+var _cursor: ImageTexture
+var _cursor_mode := -1
 
 
 func _ready() -> void:
@@ -45,7 +48,6 @@ func _ready() -> void:
 	_build_score(root)
 	_build_notice(root)
 	_build_hint(root)
-	_build_crosshair(root)
 
 
 func _slot_style(selected: bool) -> StyleBoxFlat:
@@ -59,6 +61,22 @@ func _slot_style(selected: bool) -> StyleBoxFlat:
 		style.border_width_bottom = 2
 		style.border_color = ThemeLib.COLORS["orange"]
 	return style
+
+
+## The baked weapon canvases carry transparent side padding; cropping
+## to the opaque rect makes the gun itself fill the slot.
+func _icon_texture(file: String) -> Texture2D:
+	var source := load("res://assets/sprites/" + file) as Texture2D
+	var image := source.get_image()
+	if image == null:
+		return source
+	var rect := image.get_used_rect()
+	if rect.size.x <= 0 or rect.size.y <= 0:
+		return source
+	var atlas := AtlasTexture.new()
+	atlas.atlas = source
+	atlas.region = Rect2(rect)
+	return atlas
 
 
 func _build_weapon_block(root: Control) -> void:
@@ -88,7 +106,7 @@ func _build_weapon_block(root: Control) -> void:
 		_panels.append(panel)
 		var icon := TextureRect.new()
 		icon.name = "Icon"
-		icon.texture = load("res://assets/sprites/" + FILES[index])
+		icon.texture = _icon_texture(FILES[index])
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -180,32 +198,40 @@ func _build_hint(root: Control) -> void:
 	root.add_child(_hint)
 
 
-func _build_crosshair(root: Control) -> void:
-	_crosshair = Control.new()
-	_crosshair.name = "Crosshair"
-	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_crosshair.visible = false
-	root.add_child(_crosshair)
-	var pink := ThemeLib.COLORS["pink"]
-	for offset in [
-		[Vector2(-1, -20), Vector2(2, 10)],
-		[Vector2(-1, 10), Vector2(2, 10)],
-		[Vector2(-20, -1), Vector2(10, 2)],
-		[Vector2(10, -1), Vector2(10, 2)],
-	]:
-		var tick := ColorRect.new()
-		tick.color = pink
-		tick.position = offset[0]
-		tick.size = offset[1]
-		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_crosshair.add_child(tick)
-	var dot := ColorRect.new()
-	dot.color = pink
-	dot.position = Vector2(-2, -2)
-	dot.size = Vector2(4, 4)
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_crosshair.add_child(dot)
+## In play the pink crosshair becomes the actual mouse cursor — a
+## hardware cursor with the hotspot at its centre, so it sits exactly
+## on the aim point the sim receives. Any other mode restores the
+## system arrow (menus, pause).
+func _update_cursor(mode: int) -> void:
+	if mode == _cursor_mode:
+		return
+	_cursor_mode = mode
+	if mode == 1:
+		Input.set_custom_mouse_cursor(
+			_crosshair_texture(), Input.CURSOR_ARROW,
+			Vector2(CURSOR_SIZE * 0.5, CURSOR_SIZE * 0.5))
+	else:
+		Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+
+
+func _crosshair_texture() -> ImageTexture:
+	if _cursor != null:
+		return _cursor
+	var image := Image.create_empty(CURSOR_SIZE, CURSOR_SIZE, false, Image.FORMAT_RGBA8)
+	var half := CURSOR_SIZE / 2
+	var rects: Array[Rect2i] = [
+		Rect2i(half - 1, 1, 2, 10),         # top tick
+		Rect2i(half - 1, half + 5, 2, 10),  # bottom tick
+		Rect2i(1, half - 1, 10, 2),         # left tick
+		Rect2i(half + 5, half - 1, 10, 2),  # right tick
+		Rect2i(half - 2, half - 2, 4, 4),   # centre dot
+	]
+	for rect in rects:
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				image.set_pixel(x, y, CURSOR_COLOR)
+	_cursor = ImageTexture.create_from_image(image)
+	return _cursor
 
 
 func update_state(state: Dictionary) -> void:
@@ -239,7 +265,7 @@ func update_state(state: Dictionary) -> void:
 	var notice: String = state.get("notice", "")
 	_notice.visible = notice != ""
 	_notice.text = notice
-	_crosshair.visible = mode == 1
+	_update_cursor(mode)
 	_tick_hint(mode)
 	if _name_start >= 0:
 		var elapsed := (Time.get_ticks_msec() - _name_start) / 1000.0

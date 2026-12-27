@@ -14,12 +14,14 @@ const Actors := preload("res://scripts/render/actors.gd")
 const Effects := preload("res://scripts/render/effects.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const Overlays := preload("res://scripts/ui/overlays.gd")
+const SettingsStore := preload("res://scripts/settings_store.gd")
 const Sound := preload("res://scripts/sound.gd")
 
 const PPU := 16.0
 const RENDER_SHRINK := 2
 const CAMERA_HEIGHT := 31.875
 const TOP_FOV := 22.0  # light parallax: walls lean away from the screen centre
+const PARALLAX_FOV_MAX := 48.0  # slider 100%: strong lean, still short of fisheye
 const CAMERA_FOLLOW := 14.0
 const SIDE_OFFSET := Vector3(-9.0, 5.5, 0.0)
 const SIDE_LOOK_AT := Vector3(0.0, 1.0, 0.0)
@@ -47,7 +49,10 @@ var _shake := 0.0
 var _notice := ""
 var _notice_left := 0.0
 var _was_playing := false
+var _top_fov := TOP_FOV
 var _top_dist := CAMERA_HEIGHT * 0.5 / tan(deg_to_rad(TOP_FOV * 0.5))
+var _settings := {}
+var _auto_reload := false
 var _sound_phase := ""
 var _side_center := Vector3.ZERO
 var _last_aim := -PI / 2.0
@@ -78,7 +83,7 @@ func _ready() -> void:
 	add_child(sound)
 	sound.toggle(true)
 	sound.in_game = true
-	_apply_fullscreen(_read_fullscreen())
+	_load_and_apply_settings()
 	sim.submit_action(Sim.Action.START)
 
 
@@ -153,6 +158,8 @@ func freeze_world() -> bool:
 func _handle_actions() -> void:
 	if Input.is_action_just_pressed("fullscreen"):
 		_apply_fullscreen(not _read_fullscreen())
+		_settings["fullscreen"] = _read_fullscreen()
+		SettingsStore.write(_settings)
 	if Input.is_action_just_pressed("camera_view"):
 		side_view = not side_view
 		camera.current = not side_view
@@ -179,9 +186,24 @@ func _handle_actions() -> void:
 		sim.submit_action(Sim.Action.STRIKE, _aim_angle())
 	if Input.is_action_just_pressed("reload"):
 		sim.submit_action(Sim.Action.RELOAD, _aim_angle())
+	_auto_reload_check()
 	for index in 3:
 		if Input.is_action_just_pressed("weapon_%d" % (index + 1)):
 			sim.submit_action(Sim.Action.EQUIP_0 + index, _aim_angle())
+
+
+## Magazine ran dry with rounds in reserve: reload once, automatically.
+## The one-shot flag keeps the poll from spamming RELOAD every frame
+## while the reload is in progress; it resets as soon as the weapon
+## holds ammo again.
+func _auto_reload_check() -> void:
+	var stock: Dictionary = sim.player.inventory[sim.player.weapon]
+	var empty: bool = stock.loaded == 0 and stock.reserve > 0
+	if empty and sim.player.reload_left <= 0.0 and not _auto_reload:
+		_auto_reload = true
+		sim.submit_action(Sim.Action.RELOAD, _aim_angle())
+	elif not empty:
+		_auto_reload = false
 
 
 func _push_input() -> void:
@@ -293,14 +315,41 @@ func _on_restart() -> void:
 	sim.submit_action(Sim.Action.RESTART)
 	_freeze = 0.0
 	_notice = ""
+	_auto_reload = false
 	_snap_camera()
 
 
-func _on_settings(volume: float, fullscreen: bool) -> void:
-	var bus := AudioServer.get_bus_index("Master")
-	AudioServer.set_bus_volume_db(bus, linear_to_db(clampf(volume, 0.0001, 1.0)))
-	AudioServer.set_bus_mute(bus, volume <= 0.001)
-	_apply_fullscreen(fullscreen)
+## Parallax slider: 0% keeps the tuned light lean, 100% goes strong.
+## The ground stays framed at CAMERA_HEIGHT sim px (the camera height
+## is recomputed from the fov), so the mouse-to-world aim mapping —
+## which is exactly linear and fov-independent — needs no changes.
+func set_parallax(percent: float) -> void:
+	_top_fov = lerpf(TOP_FOV, PARALLAX_FOV_MAX, clampf(percent / 100.0, 0.0, 1.0))
+	_top_dist = CAMERA_HEIGHT * 0.5 / tan(deg_to_rad(_top_fov * 0.5))
+	if camera != null:
+		camera.fov = _top_fov
+		_snap_camera()
+	if world != null:
+		world.set_camera_height(_top_dist)
+
+
+func _load_and_apply_settings() -> void:
+	_settings = SettingsStore.read()
+	_apply_settings(_settings, false)
+	overlays.apply_settings(_settings)
+
+
+func _apply_settings(settings: Dictionary, persist: bool = true) -> void:
+	SettingsStore.apply_audio(settings.get("volume", 0.8))
+	SettingsStore.apply_fullscreen(settings.get("fullscreen", false))
+	set_parallax(settings.get("parallax", 0.0))
+	if persist:
+		_settings = settings.duplicate()
+		SettingsStore.write(_settings)
+
+
+func _on_settings(volume: float, fullscreen: bool, parallax: float) -> void:
+	_apply_settings({"volume": volume, "fullscreen": fullscreen, "parallax": parallax})
 
 
 func _read_fullscreen() -> bool:

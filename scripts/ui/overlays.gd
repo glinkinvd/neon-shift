@@ -7,7 +7,7 @@ extends CanvasLayer
 signal resume_requested
 signal restart_requested
 signal menu_requested
-signal settings_changed(volume: float, fullscreen: bool)
+signal settings_changed(volume: float, fullscreen: bool, parallax: float)
 
 const ThemeLib := preload("res://scripts/ui/ui_theme.gd")
 
@@ -18,16 +18,15 @@ var _dim: ColorRect
 var _dialog: Control
 var _pause_box: VBoxContainer
 var _dead_box: VBoxContainer
-var _done_box: VBoxContainer
 var _dead_score: Label
-var _done_score: Label
 var _pause_first: Button
 var _dead_first: Button
-var _done_first: Button
 var _settings_overlay: CenterContainer
 var _settings_first: Button
 var _volume: HSlider
 var _percent: Label
+var _parallax: HSlider
+var _parallax_percent: Label
 var _fullscreen: Button
 var _bar_top: ColorRect
 var _bar_bottom: ColorRect
@@ -101,20 +100,13 @@ func _build_dialog(root: Control) -> void:
 		["В МЕНЮ", Callable(self, "_on_menu")],
 	])
 	_dialog.add_child(_pause_box)
-	_dead_box = _make_box("ТЫ ПАЛ", [
+	_dead_box = _make_box("GAME OVER", [
 		["ЗАНОВО", Callable(self, "_on_restart")],
 		["В МЕНЮ", Callable(self, "_on_menu")],
 	], ThemeLib.COLORS["red"])
 	_dialog.add_child(_dead_box)
-	_done_box = _make_box("СЕКТОР ЗАЧИЩЕН", [
-		["ЗАНОВО", Callable(self, "_on_restart")],
-		["В МЕНЮ", Callable(self, "_on_menu")],
-	], ThemeLib.COLORS["lime"])
-	_dialog.add_child(_done_box)
 	_dead_score = _dead_box.get_node("Score") as Label
-	_done_score = _done_box.get_node("Score") as Label
 	_dead_first = _first_button(_dead_box)
-	_done_first = _first_button(_done_box)
 	_pause_first = _first_button(_pause_box)
 
 
@@ -205,11 +197,37 @@ func _build_settings(root: Control) -> void:
 	_fullscreen.toggle_mode = true
 	_fullscreen.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	box.add_child(_fullscreen)
-	var push := func() -> void:
+	var parallax_row := HBoxContainer.new()
+	parallax_row.add_theme_constant_override("separation", 16)
+	box.add_child(parallax_row)
+	parallax_row.add_child(ThemeLib.sans_label("ПАРАЛЛАКС", 14, ThemeLib.COLORS["dim"]))
+	_parallax = HSlider.new()
+	_parallax.min_value = 0.0
+	_parallax.max_value = 100.0
+	_parallax.step = 5.0
+	_parallax.value = 0.0
+	_parallax.custom_minimum_size = Vector2(300, 28)
+	parallax_row.add_child(_parallax)
+	_parallax_percent = ThemeLib.sans_label("0%", 14, ThemeLib.COLORS["amber"])
+	_parallax_percent.custom_minimum_size = Vector2(72, 0)
+	parallax_row.add_child(_parallax_percent)
+	var push_all := func() -> void:
 		_percent.text = "%d%%" % roundi(_volume.value * 100.0)
-		settings_changed.emit(_volume.value, _fullscreen.button_pressed)
-	_volume.value_changed.connect(func(_value: float) -> void: push.call())
-	_fullscreen.toggled.connect(func(_on: bool) -> void: push.call())
+		_parallax_percent.text = "%d%%" % roundi(_parallax.value)
+		settings_changed.emit(_volume.value, _fullscreen.button_pressed, _parallax.value)
+	_volume.value_changed.connect(func(_value: float) -> void: push_all.call())
+	_fullscreen.toggled.connect(func(_on: bool) -> void: push_all.call())
+	_parallax.value_changed.connect(func(_value: float) -> void: push_all.call())
+
+
+## Fill the controls from the stored settings without emitting
+## signals — used once at session start.
+func apply_settings(settings: Dictionary) -> void:
+	_volume.set_value_no_signal(float(settings.get("volume", 0.8)))
+	_percent.text = "%d%%" % roundi(_volume.value * 100.0)
+	_fullscreen.set_pressed_no_signal(bool(settings.get("fullscreen", false)))
+	_parallax.set_value_no_signal(float(settings.get("parallax", 0.0)))
+	_parallax_percent.text = "%d%%" % roundi(_parallax.value)
 
 
 func show_pause() -> void:
@@ -219,10 +237,9 @@ func show_pause() -> void:
 	_settings_overlay.visible = false
 	_pause_box.visible = true
 	_dead_box.visible = false
-	_done_box.visible = false
 	_subtitle(_pause_box, "")
 	_place(_pause_box)
-	_pause_first.grab_focus.call_deferred()
+	get_viewport().gui_release_focus()
 
 
 func hide_all() -> void:
@@ -237,9 +254,7 @@ func sync_state(state: Dictionary) -> void:
 	var mode := int(state.get("mode", 0))
 	if mode == 3:
 		_show_dead()
-	elif mode == 4:
-		_show_done()
-	elif mode == 1 and _panel in ["dead", "done"]:
+	elif mode == 1 and _panel == "dead":
 		hide_all()
 
 
@@ -251,26 +266,10 @@ func _show_dead() -> void:
 		_settings_overlay.visible = false
 		_pause_box.visible = false
 		_dead_box.visible = true
-		_done_box.visible = false
-		_subtitle(_dead_box, str(_last_state.get("stage_name", "")))
+		_subtitle(_dead_box, "")
 		_dead_score.text = "СЧЁТ %06d" % int(_last_state.get("score", 0))
 		_place(_dead_box)
-		_dead_first.grab_focus.call_deferred()
-
-
-func _show_done() -> void:
-	if _panel != "done":
-		_panel = "done"
-		_dim.visible = true
-		_dialog.visible = true
-		_settings_overlay.visible = false
-		_pause_box.visible = false
-		_dead_box.visible = false
-		_done_box.visible = true
-		_subtitle(_done_box, str(_last_state.get("stage_name", "")))
-		_done_score.text = "СЧЁТ %06d" % int(_last_state.get("score", 0))
-		_place(_done_box)
-		_done_first.grab_focus.call_deferred()
+		get_viewport().gui_release_focus()
 
 
 func _show_settings() -> void:
@@ -278,7 +277,7 @@ func _show_settings() -> void:
 	_dialog.visible = false
 	_settings_overlay.visible = true
 	_dim.visible = true
-	_settings_first.grab_focus.call_deferred()
+	get_viewport().gui_release_focus()
 
 
 ## Esc from the in-pause settings screen: back to the pause menu.
@@ -287,7 +286,7 @@ func show_pause_from_settings() -> void:
 	_dialog.visible = true
 	_panel = "pause"
 	_place(_pause_box)
-	_pause_first.grab_focus.call_deferred()
+	get_viewport().gui_release_focus()
 
 
 func _on_resume() -> void:
@@ -303,6 +302,29 @@ func _on_menu() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("confirm") and _panel in ["dead", "done"]:
+	if event.is_action_pressed("confirm") and _panel == "dead":
 		restart_requested.emit()
 		get_viewport().set_input_as_handled()
+		return
+	# Highlight follows the mouse; keyboard navigation only wakes up on
+	# the first arrow press, so nothing glows until the user asks for it.
+	var target := _focus_target()
+	if target == null or _panel == "":
+		return
+	if event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down") \
+			or event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		var current := get_viewport().gui_get_focus_owner()
+		if current == null or not current.is_visible_in_tree():
+			target.grab_focus.call_deferred()
+			get_viewport().set_input_as_handled()
+
+
+func _focus_target() -> Control:
+	match _panel:
+		"pause":
+			return _pause_first
+		"dead":
+			return _dead_first
+		"settings":
+			return _settings_first
+	return null

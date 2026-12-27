@@ -23,7 +23,7 @@ func _initialize() -> void:
 	var next_dash := 3.0
 	var next_equip := 5.0
 	var equip_index := 0
-	while elapsed < BUDGET and session.mode != Sim.Mode.DONE:
+	while elapsed < BUDGET and not session.cleared:
 		frame += 1
 		elapsed += DT
 		if session.mode == Sim.Mode.READY:
@@ -86,7 +86,7 @@ func _initialize() -> void:
 			stall += DT
 		if stall > STALL_LIMIT:
 			break
-	if session.mode == Sim.Mode.DONE and session.remaining == 0 and session.score > 0:
+	if session.cleared and session.remaining == 0 and session.score > 0:
 		print("SMOKE OK time=%.1fs score=%d guards=%d/%d deaths=%d frames=%d" % [
 			elapsed, session.score, session.total - session.remaining, session.total, deaths, frame])
 		quit(0)

@@ -309,13 +309,35 @@ function supplyCanvas() {
   });
 }
 
+// Bare weapon icon: no glow, no card frame. The sprite is measured
+// once at unit scale and fitted into the canvas as large as its shape
+// allows; the game trims remaining transparent margins at runtime.
 function weaponCanvas(id) {
   return itemCanvas(72, 44, (g, x, y) => {
-    glow(g, x, y, 29, WEAPONS[id].color + "56");
-    g.strokeStyle = WEAPONS[id].color;
-    g.strokeRect(x - 17, y - 12, 34, 24);
-    drawWeaponSprite(g, id, x, y, 0, .9);
+    const probe = canvas(200, 120);
+    const pg = probe.getContext("2d");
+    drawWeaponSprite(pg, id, 100, 60, 0, 1);
+    const bounds = opaqueBounds(pg, 200, 120);
+    const scale = Math.min(72 / bounds.w, 44 / bounds.h) * 0.92;
+    drawWeaponSprite(g, id, x, y, 0, scale);
   });
+}
+
+function opaqueBounds(g, w, h) {
+  const data = g.getImageData(0, 0, w, h).data;
+  let loX = w, loY = h, hiX = -1, hiY = -1;
+  for (let py = 0; py < h; py++) {
+    for (let px = 0; px < w; px++) {
+      if (data[(py * w + px) * 4 + 3] > 8) {
+        if (px < loX) loX = px;
+        if (px > hiX) hiX = px;
+        if (py < loY) loY = py;
+        if (py > hiY) hiY = py;
+      }
+    }
+  }
+  if (hiX < 0) return { x: 0, y: 0, w: 1, h: 1 };
+  return { x: loX, y: loY, w: hiX - loX + 1, h: hiY - loY + 1 };
 }
 
 // ---------------------------------------------------------------- music
