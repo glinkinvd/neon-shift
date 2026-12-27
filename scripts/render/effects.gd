@@ -36,7 +36,6 @@ var world: Node3D
 var _mats: Dictionary = {}
 var _bullets: Array = []
 var _shot_mats: Dictionary = {}
-var _flashes: Array = []
 var _quads: Array = []
 var _casings: Array = []
 var _sparks: Array = []
@@ -45,6 +44,7 @@ var _shards: Array = []
 var _floats: Array = []
 var _rings: Array = []
 var _exit_open := false
+var _warmup_left := 0
 
 
 func setup(sim_ref: RefCounted, world_ref: Node3D) -> void:
@@ -60,8 +60,6 @@ func setup(sim_ref: RefCounted, world_ref: Node3D) -> void:
 		"hostile_trail": _mat_glow(SHOT_HOSTILE, 0.4),
 	}
 	for i in 6:
-		_flashes.append(_make_flash())
-	for i in 6:
 		_quads.append({"node": _make_quad(), "age": FLASH_LIFE, "life": FLASH_LIFE})
 	for i in 24:
 		_casings.append({"node": _make_casing(), "age": CASING_LIFE, "life": CASING_LIFE, "vel": Vector3.ZERO})
@@ -75,6 +73,7 @@ func setup(sim_ref: RefCounted, world_ref: Node3D) -> void:
 		_floats.append({"node": _make_float(), "age": FLOAT_LIFE, "life": FLOAT_LIFE})
 	for i in 5:
 		_rings.append({"node": _make_ring(), "age": RING_LIFE, "life": RING_LIFE})
+	_start_warmup()
 
 
 func handle_event(event: Dictionary) -> void:
@@ -105,9 +104,14 @@ func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
 	sim = sim_ref
 	if sim == null:
 		return
+	if _warmup_left > 0:
+		# Shader warm-up frames: nothing else animates during them.
+		_warmup_left -= 1
+		if _warmup_left == 0:
+			_hide_warmup()
+		return
 	_sync_bullets()
 	if not frozen:
-		_update_flashes(delta)
 		_update_quads(delta)
 		_update_casings(delta)
 		_update_sparks()
@@ -117,6 +121,47 @@ func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
 		_update_rings(delta)
 	if sim.remaining == 0 and world != null:
 		world.set_exit_open(true)
+
+
+## Draw one representative of every pooled material family for a few
+## frames at spawn, so the GL renderer compiles those shader variants
+## here instead of on the first shot or the first broken fixture.
+func _start_warmup() -> void:
+	if sim == null:
+		return
+	var base := _world_pos(sim.player.position, 0.6)
+	var bullet: MeshInstance3D = _bullets[0]["node"]
+	bullet.position = base
+	bullet.visible = true
+	var quad: MeshInstance3D = _quads[0]["node"]
+	quad.position = base + Vector3(0.4, 0.0, 0.0)
+	quad.scale = Vector3(3.0, 3.0, 3.0)
+	quad.visible = true
+	var shard: MeshInstance3D = _shards[0]["node"]
+	shard.material_override = _mat_alpha(GLASS_SPARK, 0.8)
+	shard.position = base + Vector3(-0.4, 0.0, 0.2)
+	shard.visible = true
+	var decal: MeshInstance3D = _decals[0]["node"]
+	decal.position = base + Vector3(0.0, -0.5, 0.0)
+	decal.visible = true
+	var casing: MeshInstance3D = _casings[0]["node"]
+	casing.position = base + Vector3(-0.6, 0.0, -0.2)
+	casing.visible = true
+	var ring: MeshInstance3D = _rings[0]["node"]
+	ring.position = base + Vector3(0.8, -0.5, 0.0)
+	ring.visible = true
+	_warmup_left = 3
+
+
+func _hide_warmup() -> void:
+	(_bullets[0]["node"] as MeshInstance3D).visible = false
+	var quad: MeshInstance3D = _quads[0]["node"]
+	quad.visible = false
+	quad.scale = Vector3.ONE
+	(_shards[0]["node"] as MeshInstance3D).visible = false
+	(_decals[0]["node"] as MeshInstance3D).visible = false
+	(_casings[0]["node"] as MeshInstance3D).visible = false
+	(_rings[0]["node"] as MeshInstance3D).visible = false
 
 
 func _mat(color: Color) -> StandardMaterial3D:
@@ -214,15 +259,6 @@ func _sync_bullets() -> void:
 func _on_exit_opened() -> void:
 	if world != null:
 		world.set_exit_open(true)
-
-
-func _make_flash() -> Dictionary:
-	var light := OmniLight3D.new()
-	light.shadow_enabled = false
-	light.omni_range = 4.0
-	light.light_energy = 0.0
-	add_child(light)
-	return {"node": light, "age": FLASH_LIFE, "life": FLASH_LIFE}
 
 
 func _make_quad() -> MeshInstance3D:
@@ -349,13 +385,6 @@ func _on_fire(event: Dictionary) -> void:
 	var angle: float = event.angle
 	var dir := _forward(angle)
 	var muzzle := _world_pos(Vector2(event.x, event.y), 0.95) + dir * (float(spec.muzzle) / PPU)
-	var flash: Dictionary = _grab(_flashes)
-	flash.age = 0.0
-	var light: OmniLight3D = flash.node
-	light.light_color = color
-	light.position = muzzle
-	flash.energy = 2.5
-	light.light_energy = 2.5
 	var quad: Dictionary = _grab(_quads)
 	quad.age = 0.0
 	var node: MeshInstance3D = quad.node
@@ -503,16 +532,6 @@ func _grab(pool: Array) -> Dictionary:
 		if item.age > oldest.age:
 			oldest = item
 	return oldest
-
-
-func _update_flashes(delta: float) -> void:
-	for flash in _flashes:
-		if flash.age >= flash.life:
-			flash.node.light_energy = 0.0
-			continue
-		flash.age += delta
-		var t: float = flash.age / flash.life
-		flash.node.light_energy = flash.get("energy", 2.5) * (1.0 - t)
 
 
 func _update_quads(delta: float) -> void:

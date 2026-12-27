@@ -61,6 +61,9 @@ var score := 0
 var checkpoint := 0
 var combo := 0
 var combo_left := 0.0
+## Hit-stop micro-freezes were removed (they read as stutter during gun
+## fights and door breaches); the mechanism stays dormant in case a
+## tiny juice value ever comes back.
 var hit_stop := 0.0
 var remaining := 0
 var total := 0
@@ -409,7 +412,6 @@ func _hit_fixture(fixture: Dictionary, angle: float, force: bool, silent: bool) 
 		"sound": "glass" if kind == "glass" else "breach"})
 	_hear(center, 245.0 if kind == "glass" else 330.0)
 	if kind == "door" and force and not silent:
-		hit_stop = maxf(hit_stop, 0.045)
 		for guard in guards:
 			if guard.fallen:
 				continue
@@ -432,7 +434,6 @@ func _knock_out(guard: Dictionary, angle: float, heavy: bool) -> void:
 	_emit({"type": "float", "x": guard.position.x, "y": guard.position.y, "text": "+%d" % reward})
 	if guard.weapon != "":
 		pickups.append({"position": guard.position, "count": 2})
-	hit_stop = maxf(hit_stop, 0.075 if heavy else 0.035)
 	if remaining == 0:
 		for shot in shots:
 			if not shot.friendly:
@@ -447,7 +448,6 @@ func _damage_player(angle: float, _heavy: bool) -> void:
 		return
 	player.fallen = true
 	mode = Mode.DEAD
-	hit_stop = maxf(hit_stop, 0.065)
 	_emit({"type": "player_down", "x": player.position.x, "y": player.position.y,
 		"angle": angle, "sound": "fail"})
 	shots.clear()

@@ -28,6 +28,8 @@ var _reload_box: VBoxContainer
 var _reload_fill: ColorRect
 var _panels: Array[Panel] = []
 var _icons: Array[TextureRect] = []
+var _slot_styles: Dictionary = {}
+var _selected := 0
 var _notice: Label
 var _hint: Label
 var _hint_start := 0
@@ -92,6 +94,8 @@ func _build_weapon_block(root: Control) -> void:
 	row.add_theme_constant_override("separation", 8)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(row)
+	# Cached once: update_state() must not allocate StyleBoxes per frame.
+	_slot_styles = {true: _slot_style(true), false: _slot_style(false)}
 	for index in 3:
 		var slot := Control.new()
 		slot.custom_minimum_size = Vector2(SLOT_SIZE, SLOT_SIZE)
@@ -100,7 +104,7 @@ func _build_weapon_block(root: Control) -> void:
 		var panel := Panel.new()
 		panel.name = "Panel"
 		panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		panel.add_theme_stylebox_override("panel", _slot_style(index == 0))
+		panel.add_theme_stylebox_override("panel", _slot_styles[index == 0])
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(panel)
 		_panels.append(panel)
@@ -244,10 +248,12 @@ func update_state(state: Dictionary) -> void:
 			_weapon_name.visible = true
 			_name_start = Time.get_ticks_msec()
 		_last_weapon = index
-	for slot in 3:
-		var selected := slot == index
-		_panels[slot].add_theme_stylebox_override("panel", _slot_style(selected))
-		_icons[slot].modulate = Color.WHITE if selected else IDLE_TINT
+	if index != _selected:
+		_selected = index
+		for slot in 3:
+			var selected := slot == _selected
+			_panels[slot].add_theme_stylebox_override("panel", _slot_styles[selected])
+			_icons[slot].modulate = Color.WHITE if selected else IDLE_TINT
 	var loaded := int(state.get("loaded", 0))
 	var reserve := int(state.get("reserve", 0))
 	var capacity := int(state.get("capacity", 0))

@@ -31,6 +31,31 @@ var _exit_open := false
 var _side_view := false
 var _flat_sprites: Array = []
 var _omni_count := 0
+var _warmup_left := 0
+
+
+## Briefly draw the broken fixture art and the open exit pad at spawn:
+## their textures upload to the GPU and shader variants compile here,
+## not on the first breach / first cleared exit.
+func _start_warmup() -> void:
+	for pair in _fixtures.values():
+		(pair["broken"] as Sprite3D).visible = true
+	var open: Sprite3D = _exit_sprites.get("open", null)
+	if open != null:
+		open.visible = true
+	_warmup_left = 3
+
+
+func _process(_delta: float) -> void:
+	if _warmup_left > 0:
+		_warmup_left -= 1
+		if _warmup_left == 0:
+			for pair in _fixtures.values():
+				(pair["broken"] as Sprite3D).visible = false
+			var open: Sprite3D = _exit_sprites.get("open", null)
+			if open != null:
+				open.visible = false
+			set_process(false)
 
 
 func build(level: Dictionary) -> void:
@@ -44,6 +69,7 @@ func build(level: Dictionary) -> void:
 	_props(level.get("props", []))
 	_lights(level.get("lights", []))
 	_exit_pad(level.get("exit", [0, 0]))
+	_start_warmup()
 
 
 func mat(color: Color) -> StandardMaterial3D:
