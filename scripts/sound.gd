@@ -85,6 +85,12 @@ func _ready() -> void:
 		player.volume_db = SFX_DB
 		add_child(player)
 		_pool.append(player)
+	# Preload recordings and blips: a lazy first use would hitch the
+	# exact shot or impact it belongs to.
+	for weapon in GUN_PATHS:
+		_gun_stream(weapon)
+	for blip in BLIPS:
+		_blip_stream(blip)
 
 
 func toggle(value: bool) -> void:

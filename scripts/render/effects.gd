@@ -44,7 +44,8 @@ var _shards: Array = []
 var _floats: Array = []
 var _rings: Array = []
 var _exit_open := false
-var _warmup_left := 0
+var _warmup_until := 0
+var _warmup_hidden := false
 
 
 func setup(sim_ref: RefCounted, world_ref: Node3D) -> void:
@@ -104,12 +105,13 @@ func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
 	sim = sim_ref
 	if sim == null:
 		return
-	if _warmup_left > 0:
-		# Shader warm-up frames: nothing else animates during them.
-		_warmup_left -= 1
-		if _warmup_left == 0:
-			_hide_warmup()
-		return
+	if not _warmup_hidden:
+		# Warm-up: hold the representative nodes on screen until the real
+		# time window ends, then hand the pools over to normal play.
+		if Time.get_ticks_msec() < _warmup_until:
+			return
+		_hide_warmup()
+		_warmup_hidden = true
 	_sync_bullets()
 	if not frozen:
 		_update_quads(delta)
@@ -135,10 +137,16 @@ func _start_warmup() -> void:
 	bullet.visible = true
 	var quad: MeshInstance3D = _quads[0]["node"]
 	quad.position = base + Vector3(0.4, 0.0, 0.0)
-	quad.scale = Vector3(3.0, 3.0, 3.0)
+	quad.scale = Vector3(0.5, 0.5, 0.5)
 	quad.visible = true
 	var shard: MeshInstance3D = _shards[0]["node"]
-	shard.material_override = _mat_alpha(GLASS_SPARK, 0.8)
+	# Warm the shard's own material with exactly the features the break
+	# effect uses, so the variant compiles here, not on the first break.
+	var shard_material: StandardMaterial3D = shard.material_override
+	shard_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shard_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shard_material.albedo_color = Color(GLASS_SPARK.r, GLASS_SPARK.g, GLASS_SPARK.b, 0.8)
+	shard.scale = Vector3(0.1, 0.1, 0.03)
 	shard.position = base + Vector3(-0.4, 0.0, 0.2)
 	shard.visible = true
 	var decal: MeshInstance3D = _decals[0]["node"]
@@ -150,7 +158,22 @@ func _start_warmup() -> void:
 	var ring: MeshInstance3D = _rings[0]["node"]
 	ring.position = base + Vector3(0.8, -0.5, 0.0)
 	ring.visible = true
-	_warmup_left = 3
+	# CPUParticles3D compile their own shader variant on first draw.
+	var burst: CPUParticles3D = _sparks[0]["node"]
+	burst.color = SPARK
+	burst.position = base + Vector3(0.0, 0.0, 0.4)
+	burst.restart()
+	burst.emitting = true
+	burst.visible = true
+	# The score label rasterizes font glyphs into an atlas on first draw.
+	var float_item: Label3D = _floats[0]["node"]
+	float_item.text = "+100"
+	float_item.position = base + Vector3(-0.8, 0.6, -0.4)
+	float_item.visible = true
+	# The first render happens ~0.8 s after launch (scene compile), so the
+	# warm-up window must be time-based: frame counts expire before the
+	# screen ever draws them.
+	_warmup_until = Time.get_ticks_msec() + 2000
 
 
 func _hide_warmup() -> void:
@@ -162,6 +185,12 @@ func _hide_warmup() -> void:
 	(_decals[0]["node"] as MeshInstance3D).visible = false
 	(_casings[0]["node"] as MeshInstance3D).visible = false
 	(_rings[0]["node"] as MeshInstance3D).visible = false
+	var burst: CPUParticles3D = _sparks[0]["node"]
+	burst.emitting = false
+	burst.visible = false
+	var float_item: Label3D = _floats[0]["node"]
+	float_item.visible = false
+	float_item.text = ""
 
 
 func _mat(color: Color) -> StandardMaterial3D:
@@ -263,8 +292,18 @@ func _on_exit_opened() -> void:
 
 func _make_quad() -> MeshInstance3D:
 	var node := MeshInstance3D.new()
-	node.mesh = BoxMesh.new()
-	node.material_override = StandardMaterial3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(1.0, 1.0, 0.06)
+	node.mesh = mesh
+	# The features are fixed here once — _on_fire only mutates colours and
+	# node scale, so no shader variant or mesh rebuild can ever happen
+	# mid-fight.
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.emission_enabled = true
+	material.emission_energy_multiplier = 3.0
+	node.material_override = material
 	add_child(node)
 	node.visible = false
 	return node
@@ -292,7 +331,12 @@ func _make_casing() -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(0.12, 0.02, 0.06)
 	node.mesh = mesh
-	node.material_override = _mat(Color("c9a44a"))
+	# Unshaded: casings fly across the level, and a shaded material would
+	# recompile shader variants every time their omni-light set changes.
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("c9a44a")
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	node.material_override = material
 	add_child(node)
 	node.visible = false
 	return node
@@ -306,6 +350,10 @@ func _make_sparks() -> CPUParticles3D:
 	node.lifetime = 0.4
 	node.mesh = BoxMesh.new()
 	(node.mesh as BoxMesh).size = Vector3(0.06, 0.06, 0.06)
+	# Unshaded for the same reason as the casings: the particles fly.
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	node.material_override = material
 	node.direction = Vector3(0.0, 1.0, 0.0)
 	node.spread = 70.0
 	node.initial_velocity_min = 1.5
@@ -337,7 +385,9 @@ func _make_decal() -> MeshInstance3D:
 
 func _make_shard() -> MeshInstance3D:
 	var node := MeshInstance3D.new()
-	node.mesh = BoxMesh.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3.ONE
+	node.mesh = mesh
 	node.material_override = StandardMaterial3D.new()
 	add_child(node)
 	node.visible = false
@@ -389,15 +439,10 @@ func _on_fire(event: Dictionary) -> void:
 	quad.age = 0.0
 	var node: MeshInstance3D = quad.node
 	var size: float = spec.flash / PPU
-	(node.mesh as BoxMesh).size = Vector3(size, size, 0.06)
 	var material: StandardMaterial3D = node.material_override
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.emission_enabled = true
 	material.emission = color
 	material.albedo_color = Color(color.r, color.g, color.b, 0.85)
-	material.emission_energy_multiplier = 3.0
-	node.material_override = material
+	node.scale = Vector3(size, size, 1.0)
 	node.position = muzzle + dir * (size * 0.3)
 	node.rotation.y = -angle
 	node.visible = true
@@ -427,9 +472,8 @@ func _on_impact(event: Dictionary) -> void:
 	var decal: Dictionary = _grab(_decals)
 	decal.age = 0.0
 	decal.life = DECAL_LIFE
-	var mesh: CylinderMesh = decal.node.mesh
-	mesh.top_radius = 0.55 if event.get("heavy", false) else 0.35
-	mesh.bottom_radius = mesh.top_radius
+	# Radius changes are a node scale — the CylinderMesh stays fixed.
+	decal.node.scale = Vector3(1.571, 1.0, 1.571) if event.get("heavy", false) else Vector3.ONE
 	var material: StandardMaterial3D = decal.node.mesh.material
 	material.albedo_color = Color(SCORCH.r, SCORCH.g, SCORCH.b, 0.55)
 	decal.alpha = 0.55
@@ -441,9 +485,7 @@ func _on_guard_down(event: Dictionary) -> void:
 	var decal: Dictionary = _grab(_decals)
 	decal.age = 0.0
 	decal.life = DECAL_LIFE
-	var mesh: CylinderMesh = decal.node.mesh
-	mesh.top_radius = 0.9
-	mesh.bottom_radius = 0.9
+	decal.node.scale = Vector3(2.571, 1.0, 2.571)
 	var material: StandardMaterial3D = decal.node.mesh.material
 	material.albedo_color = Color(POOL_BLOOD.r, POOL_BLOOD.g, POOL_BLOOD.b, 0.8)
 	decal.alpha = 0.8
@@ -488,8 +530,9 @@ func _on_fixture_broken(event: Dictionary) -> void:
 		var shard: Dictionary = _grab(_shards)
 		shard.age = 0.0
 		var node: MeshInstance3D = shard.node
-		var mesh: BoxMesh = node.mesh
-		mesh.size = Vector3(0.1, 0.1, 0.03) if glass else Vector3(0.14, 0.05, 0.09)
+		# Mesh stays unit-sized; the shape is a node scale — resizing a
+		# BoxMesh per break rebuilt its buffers twelve times in a frame.
+		node.scale = Vector3(0.1, 0.1, 0.03) if glass else Vector3(0.14, 0.05, 0.09)
 		var material: StandardMaterial3D = node.material_override
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -537,7 +580,8 @@ func _grab(pool: Array) -> Dictionary:
 ## Expire every pooled effect — the level restart must not keep blood
 ## decals, shards or casings from the previous run.
 func reset() -> void:
-	_warmup_left = 0
+	_warmup_until = 0
+	_warmup_hidden = true
 	for bullet in _bullets:
 		(bullet["node"] as MeshInstance3D).visible = false
 	for quad in _quads:

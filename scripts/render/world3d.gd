@@ -31,31 +31,34 @@ var _exit_open := false
 var _side_view := false
 var _flat_sprites: Array = []
 var _omni_count := 0
-var _warmup_left := 0
+var _warmup_until := 0
+var _warmup_done := false
 
 
 ## Briefly draw the broken fixture art and the open exit pad at spawn:
 ## their textures upload to the GPU and shader variants compile here,
-## not on the first breach / first cleared exit.
+## not on the first breach / first cleared exit. Time-based, because the
+## first render lands ~0.8 s after launch.
 func _start_warmup() -> void:
 	for pair in _fixtures.values():
 		(pair["broken"] as Sprite3D).visible = true
 	var open: Sprite3D = _exit_sprites.get("open", null)
 	if open != null:
 		open.visible = true
-	_warmup_left = 3
+	_warmup_until = Time.get_ticks_msec() + 2000
 
 
 func _process(_delta: float) -> void:
-	if _warmup_left > 0:
-		_warmup_left -= 1
-		if _warmup_left == 0:
-			for pair in _fixtures.values():
-				(pair["broken"] as Sprite3D).visible = false
-			var open: Sprite3D = _exit_sprites.get("open", null)
-			if open != null:
-				open.visible = false
-			set_process(false)
+	if not _warmup_done:
+		if Time.get_ticks_msec() < _warmup_until:
+			return
+		_warmup_done = true
+		for pair in _fixtures.values():
+			(pair["broken"] as Sprite3D).visible = false
+		var open: Sprite3D = _exit_sprites.get("open", null)
+		if open != null:
+			open.visible = false
+		set_process(false)
 
 
 func build(level: Dictionary) -> void:

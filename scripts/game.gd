@@ -53,6 +53,9 @@ var _top_fov := TOP_FOV
 var _top_dist := CAMERA_HEIGHT * 0.5 / tan(deg_to_rad(TOP_FOV * 0.5))
 var _settings := {}
 var _auto_reload := false
+var _last_frame_us := 0
+var _spike_mute_us := 0
+var _event_trace := ""
 var _sound_phase := ""
 var _side_center := Vector3.ZERO
 var _last_aim := -PI / 2.0
@@ -114,9 +117,15 @@ func _build_viewport() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	var now := Time.get_ticks_usec()
+	var gap := now - _last_frame_us
+	_last_frame_us = now
 	_handle_actions()
 	_push_input()
 	_notice_left = maxf(0.0, _notice_left - delta)
+	var marks := ""
+	var t := now
+	var spent := 0
 	if freeze_world():
 		_freeze = maxf(0.0, _freeze - delta)
 	else:
@@ -127,12 +136,36 @@ func _physics_process(delta: float) -> void:
 			_freeze = sim.hit_stop
 			sim.hit_stop = 0.0
 		_was_playing = playing_before
+		spent = Time.get_ticks_usec() - t
+		if spent > 4000:
+			marks += " sim=%d" % spent
+			t = Time.get_ticks_usec()
 	_sync_sound_phase()
 	_follow_camera(delta)
 	actors.sync(sim, delta, freeze_world())
+	spent = Time.get_ticks_usec() - t
+	if spent > 4000:
+		marks += " actors=%d" % spent
+		t = Time.get_ticks_usec()
 	effects.sync(sim, delta, freeze_world())
+	spent = Time.get_ticks_usec() - t
+	if spent > 4000:
+		marks += " effects=%d" % spent
+		t = Time.get_ticks_usec()
 	hud.update_state(_hud_state())
 	overlays.sync_state(_overlay_state())
+	spent = Time.get_ticks_usec() - t
+	if spent > 4000:
+		marks += " ui=%d" % spent
+	# Frame-time diagnostics: gaps between physics frames catch render-side
+	# stalls (shader, texture and font-atlas builds run on the main thread);
+	# section marks catch slow simulation or UI work.
+	if gap > 30000 and now > _spike_mute_us:
+		_spike_mute_us = now + 400000
+		print("SPIKE gap=%.1fms%s mode=%d events=[%s] draws=%d prims=%d" % [
+			gap / 1000.0, marks, sim.mode, _event_trace,
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)])
 
 
 func _sync_sound_phase() -> void:
@@ -279,7 +312,10 @@ func _snap_camera() -> void:
 
 
 func _consume_events() -> void:
+	var trace := ""
 	for event in sim.drain_events():
+		if trace.length() < 80:
+			trace += "%s " % event.type
 		match event.type:
 			"fire":
 				_shake = minf(12.0, _shake + Weapons.SPECS[event.weapon]["shake"])
@@ -292,6 +328,7 @@ func _consume_events() -> void:
 		effects.handle_event(event)
 		if event.has("sound") and event.type != "fire":
 			sound.effect(event.sound)
+	_event_trace = trace.strip_edges()
 
 
 func add_shake(amount: float) -> void:

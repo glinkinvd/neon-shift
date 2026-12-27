@@ -31,6 +31,9 @@ var _fullscreen: Button
 var _bar_top: ColorRect
 var _bar_bottom: ColorRect
 var _bars_pos := 0.0
+var _root: Control
+var _warmup_until := 0
+var _warmup_done := false
 
 const BAR_ASPECT := 21.0 / 9.0
 const BAR_TIME := 0.25
@@ -43,6 +46,7 @@ func _ready() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	_root = root
 	_dim = ColorRect.new()
 	_dim.color = Color("05060a", .48)
 	_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -52,6 +56,15 @@ func _ready() -> void:
 	_build_bars(root)
 	_build_dialog(root)
 	_build_settings(root)
+	# UI warm-up: draw every overlay once almost fully transparent, so the
+	# canvas shaders compile and the fonts rasterize at spawn instead of
+	# on the first pause or death screen. Time-based, because the first
+	# render lands ~0.8 s after launch.
+	_root.modulate = Color(1.0, 1.0, 1.0, 0.003)
+	_dim.visible = true
+	_dialog.visible = true
+	_settings_overlay.visible = true
+	_warmup_until = Time.get_ticks_msec() + 2000
 
 
 ## Cinematic letterbox: while any overlay is shown the game view crops
@@ -72,6 +85,14 @@ func _build_bars(root: Control) -> void:
 
 
 func _process(delta: float) -> void:
+	if not _warmup_done:
+		if Time.get_ticks_msec() < _warmup_until:
+			return
+		_warmup_done = true
+		_root.modulate = Color.WHITE
+		_dim.visible = _panel != ""
+		_dialog.visible = _panel != ""
+		_settings_overlay.visible = _panel == "settings"
 	var size := _dim.size
 	var target := maxf(0.0, (size.y - size.x / BAR_ASPECT) * 0.5)
 	var direction := delta / BAR_TIME if _panel != "" else -delta / BAR_TIME
