@@ -156,8 +156,13 @@ func build_campaign(campaign: Dictionary) -> void:
 
 
 func set_active_floor(index: int) -> void:
+	# The top-down camera sees the topmost slab: any floor above the active
+	# one would cover it completely (the identical layouts even looked
+	# plausible). Show the active floor and everything below — through the
+	# stairwell hole the lower floors stay visible — and hide everything
+	# above.
 	for i in _floor_containers.size():
-		(_floor_containers[i] as Node3D).visible = absi(i - index) <= 1
+		(_floor_containers[i] as Node3D).visible = i <= index
 
 
 func mat(color: Color) -> StandardMaterial3D:
