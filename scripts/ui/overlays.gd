@@ -226,10 +226,10 @@ func _build_settings(root: Control) -> void:
 	_parallax.min_value = 0.0
 	_parallax.max_value = 100.0
 	_parallax.step = 5.0
-	_parallax.value = 0.0
+	_parallax.value = 100.0
 	_parallax.custom_minimum_size = Vector2(300, 28)
 	parallax_row.add_child(_parallax)
-	_parallax_percent = ThemeLib.sans_label("0%", 14, ThemeLib.COLORS["amber"])
+	_parallax_percent = ThemeLib.sans_label("100%", 14, ThemeLib.COLORS["amber"])
 	_parallax_percent.custom_minimum_size = Vector2(72, 0)
 	parallax_row.add_child(_parallax_percent)
 	var push_all := func() -> void:

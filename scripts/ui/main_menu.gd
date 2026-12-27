@@ -229,9 +229,9 @@ func _build_settings() -> void:
 	parallax.min_value = 0.0
 	parallax.max_value = 100.0
 	parallax.step = 5.0
-	parallax.value = 0.0
+	parallax.value = 100.0
 	parallax.custom_minimum_size = Vector2(300, 28)
-	var parallax_percent := ThemeLib.label("0%", 14, ThemeLib.COLORS["amber"])
+	var parallax_percent := ThemeLib.label("100%", 14, ThemeLib.COLORS["amber"])
 	parallax_percent.custom_minimum_size = Vector2(72, 0)
 	var parallax_row := HBoxContainer.new()
 	parallax_row.add_theme_constant_override("separation", 16)
@@ -242,7 +242,7 @@ func _build_settings() -> void:
 	var stored := SettingsStore.read()
 	volume.value = float(stored.get("volume", 0.8))
 	percent.text = "%d%%" % roundi(volume.value * 100.0)
-	parallax.value = float(stored.get("parallax", 0.0))
+	parallax.value = float(stored.get("parallax", 100.0))
 	parallax_percent.text = "%d%%" % roundi(parallax.value)
 	var push := func() -> void:
 		percent.text = "%d%%" % roundi(volume.value * 100.0)

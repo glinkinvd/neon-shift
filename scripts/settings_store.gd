@@ -8,7 +8,7 @@ extends RefCounted
 
 const PATH := "user://settings.cfg"
 
-const DEFAULTS := {"volume": 0.8, "fullscreen": false, "parallax": 0.0}
+const DEFAULTS := {"volume": 0.8, "fullscreen": false, "parallax": 100.0}
 
 
 static func read() -> Dictionary:
