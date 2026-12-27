@@ -1047,7 +1047,11 @@ func _player_doors() -> void:
 		if String(fixture.get("lock", "")) != "" and not bool(fixture.get("unlocked", false)):
 			if clock - _bump_at > BUMP_NOTICE_COOLDOWN:
 				_bump_at = clock
-				_emit({"type": "notice", "message": "ЗАКРЫТО · НУЖНА КАРТА-ПРОПУСК"})
+				# The door explains itself in the world: a red label pops up
+				# right above it (the effects pool renders it).
+				_emit({"type": "door_locked", "x": rect.position.x, "y": rect.position.y,
+					"w": rect.size.x, "h": rect.size.y,
+					"stair": String(fixture.get("lock", "")) == "stair"})
 				_emit({"type": "sound", "name": "empty"})
 			return
 		_hit_fixture(fixture, player.angle, true, true)
@@ -1056,17 +1060,22 @@ func _player_doors() -> void:
 
 ## Card pickups: the kitchen master card clears this floor's door locks and
 ## the server lock; the stair card is broadcast by the campaign to every
-## stairwell door in the building.
+## stairwell door in the building. Both announce themselves with a float
+## label over the hero.
 func _take_card(kind: String) -> void:
 	if kind == "master":
 		master_taken = true
 		geometry.unlock("floor")
 		geometry.unlock("server")
 		_emit({"type": "card", "kind": "master"})
+		_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
+			"text": "ПРОПУСК ЭТАЖА"})
 		_emit({"type": "notice", "message": "ПРОПУСК ЭТАЖА · ДВЕРИ ОТКРЫТЫ"})
 		_emit({"type": "sound", "name": "card"})
 	elif kind == "stair":
 		_emit({"type": "card", "kind": "stair"})
+		_emit({"type": "float", "x": player.position.x, "y": player.position.y - 24,
+			"text": "КАРТА ЛЕСТНИЦЫ"})
 		_emit({"type": "notice", "message": "КАРТА ЛЕСТНИЦЫ · СОСЕДНИЕ ЭТАЖИ ОТКРЫТЫ"})
 		_emit({"type": "sound", "name": "card"})
 

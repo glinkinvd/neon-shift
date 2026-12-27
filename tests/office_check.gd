@@ -12,9 +12,9 @@ const GeometryLib := preload("res://scripts/sim/geometry.gd")
 
 const DT := 1.0 / 60.0
 
-# The stairwell ring of the placeholder floors: shaft [1320,20,100,280]
+# The stairwell ring of the placeholder floors: shaft [600,20,100,220]
 # shrunk by the campaign's 24 px inset.
-const RING := Rect2(1344, 44, 52, 232)
+const RING := Rect2(624, 44, 52, 172)
 
 
 ## Tangent of the ring at the player's projected point — the walking
@@ -80,8 +80,9 @@ func _initialize() -> void:
 			failures += 1
 
 	# 2) Climb: steer along the stairwell ring's tangent — a real walk around
-	# the spiral; crossing the ring seam switches floors.
-	session.player.position = Vector2(1344, 230)
+	# the spiral; crossing the ring seam switches floors. The ring entry
+	# sits under the stair door in the shaft's south wall.
+	session.player.position = Vector2(660, 216)
 	session.set_local_input(Vector2(0, -1), -PI / 2.0, false)
 	session.advance(DT)  # initializes the ring parameter
 	var switched := false
@@ -118,7 +119,7 @@ func _initialize() -> void:
 	session.set_local_input(Vector2.ZERO, 0.0, false)
 
 	# 4) The kitchen master card unlocks this floor's locked doors.
-	session.player.position = Vector2(1350, 700)
+	session.player.position = Vector2(1280, 735)
 	for i in 90:
 		session.advance(DT)
 	if not session.master_taken:
@@ -128,9 +129,9 @@ func _initialize() -> void:
 	var unlocked_server := false
 	for fixture in session.geometry.fixtures:
 		var rect: Rect2 = fixture.rect
-		if rect.position == Vector2(860, 100) and bool(fixture.unlocked):
+		if rect.position == Vector2(860, 360) and bool(fixture.unlocked):
 			unlocked_floor = true
-		if rect.position == Vector2(860, 380) and bool(fixture.unlocked):
+		if rect.position == Vector2(860, 500) and bool(fixture.unlocked):
 			unlocked_server = true
 	if not unlocked_floor:
 		print("OFFICE FAIL: office door lock not cleared")
@@ -139,10 +140,11 @@ func _initialize() -> void:
 		print("OFFICE FAIL: server door lock not cleared")
 		failures += 1
 
-	# 5) Shoot the ЮВ monitor (its rect is the desk footprint).
+	# 5) Shoot the СВ-1 monitor (its rect is the desk footprint) — the room
+	# is unlocked by the master card by now.
 	var guards_before: int = session.guards.size()
-	session.player.position = Vector2(1000, 545)
-	var target: Variant = _find_monitor(session, Vector2(920, 580))
+	session.player.position = Vector2(1000, 140)
+	var target: Variant = _find_monitor(session, Vector2(900, 60))
 	if target == null:
 		print("OFFICE FAIL: SE monitor missing")
 		failures += 1
@@ -156,8 +158,8 @@ func _initialize() -> void:
 			print("OFFICE FAIL: monitor survived a point-blank desk shot")
 			failures += 1
 
-	# 6) Monitors hatch subagents while the player waits in their room (СВ).
-	session.player.position = Vector2(1240, 200)
+	# 6) Monitors hatch subagents while the player waits in their room (СВ-2).
+	session.player.position = Vector2(1240, 260)
 	var spawned := false
 	for i in 700:
 		session.advance(DT)

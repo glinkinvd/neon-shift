@@ -27,6 +27,8 @@ const PICKUP_BOB := 2.0  # sim px, JS supply bob amplitude
 const MARKER_SIZE := Vector3(0.12, 0.35, 0.12)
 const MARKER_Y := 2.2
 const MARKER_Y_TOP := 2.9
+const PICKUP_DIR := "res://assets/sprites/"
+const CARD_DIR := "res://assets/office/props/"
 const ALERT_ATTACK := Color("ff8ab4")
 const ALERT_CALM := Color("9fdcea")
 const STATE_ATTACK := "Attack"  # mirror of Match.STATE_ATTACK
@@ -49,6 +51,24 @@ var _strikes: Array = []
 var _marker_mesh: BoxMesh
 var _ghost_clock := 0.0
 var _prev_strike := 0.0
+var _pickup_tex: Dictionary = {}
+
+
+## Pickups wear their own art: ammo crates stay the supply box, cards show
+## the keycard sprites (baked in the office pipeline) — an ammo box that
+## unlocks doors read as nothing at all.
+func _pickup_texture(kind: String) -> Texture2D:
+	if not _pickup_tex.has(kind):
+		var file := "supply.png"
+		var dir := PICKUP_DIR
+		if kind == "master":
+			file = "keycard.png"
+			dir = CARD_DIR
+		elif kind == "stair":
+			file = "staircard.png"
+			dir = CARD_DIR
+		_pickup_tex[kind] = load(dir + file)
+	return _pickup_tex[kind]
 
 
 func setup(sim_ref: RefCounted, world_ref: Node3D) -> void:
@@ -330,6 +350,16 @@ func _sync_pickups() -> void:
 			continue
 		var pickup: Dictionary = pickups[i]
 		sprite.visible = true
+		var kind := String(pickup.get("kind", "supply"))
+		sprite.texture = _pickup_texture(kind)
+		if kind == "master" or kind == "stair":
+			# Cards announce themselves: a glow pulse on top of the bob.
+			var pulse := 0.72 + 0.28 * sin(sim.clock * 5.0 + pickup.position.x)
+			sprite.modulate = Color(1.25, 1.25, 1.0, pulse)
+			sprite.scale = Vector3(1.3, 1.0, 1.3)
+		else:
+			sprite.modulate = Color.WHITE
+			sprite.scale = Vector3.ONE
 		# JS supply bob: sin(clock * 4 + x) * 2 sim px on Z.
 		var bob: float = sin(sim.clock * 4.0 + pickup.position.x) * PICKUP_BOB / PPU
 		sprite.position = Vector3(pickup.position.x / PPU, floor_y + PICKUP_Y,

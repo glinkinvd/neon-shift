@@ -102,6 +102,8 @@ func handle_event(event: Dictionary) -> void:
 			_on_float(event)
 		"monitor_broken":
 			_on_monitor_broken(event)
+		"door_locked":
+			_on_door_locked(event)
 
 
 func sync(sim_ref: RefCounted, delta: float, frozen: bool) -> void:
@@ -569,6 +571,22 @@ func _on_float(event: Dictionary) -> void:
 	node.position = _world_pos(Vector2(event.x, event.y), floor_y + 1.5)
 	float_item.base_y = node.position.y
 	node.modulate = LIME
+	node.visible = true
+
+
+## A locked door explains itself in the world: a red label pops up above
+## the door itself and floats away (longer life than score floats).
+func _on_door_locked(event: Dictionary) -> void:
+	var item: Dictionary = _grab(_floats)
+	item.age = 0.0
+	item.life = 1.3
+	var node: Label3D = item.node
+	node.text = "НУЖНА КАРТА ЛЕСТНИЦЫ" if bool(event.get("stair", false)) \
+		else "НУЖНА КАРТА-ПРОПУСК"
+	node.position = _world_pos(Vector2(event.x + event.w * 0.5, event.y + event.h * 0.5),
+		floor_y + 2.3)
+	item.base_y = node.position.y
+	node.modulate = Color("ff5c5c")
 	node.visible = true
 
 
